@@ -463,7 +463,7 @@ struct Tui {
 
 /// Run the terminal UI until quit; `query` (may be empty) starts a search.
 /// Returns the process exit code. The caller runs `App::shutdown` after it.
-pub fn run(app: Arc<App>, query: &str) -> i32 {
+pub fn run(app: Arc<App>, query: &str, handoff: Option<crate::nirulink_contract::Restore>) -> i32 {
     let (tx, rx) = channel::<Msg>();
     let sh = Shared::new(&app, tx.clone());
     let ui: UiRef = sh.clone();
@@ -550,6 +550,13 @@ pub fn run(app: Arc<App>, query: &str) -> i32 {
     );
     if !query.trim().is_empty() {
         app.search_async(query.trim(), &ui);
+    }
+    // A session handed over from another machine (`nirux handoff`).
+    if let Some(r) = handoff {
+        match crate::handoff::restore(&app, &r, Some(&ui)) {
+            Ok(()) => ui.status(&format!("Handed over from {}", r.source)),
+            Err(e) => ui.error("Handoff", &e),
+        }
     }
 
     tui.main_loop();

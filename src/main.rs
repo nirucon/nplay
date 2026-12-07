@@ -8,9 +8,11 @@ pub mod artwork_cache;
 pub mod config;
 pub mod core;
 pub mod db;
+pub mod handoff;
 pub mod model;
 pub mod mpris;
 pub mod navigation;
+pub mod nirulink_contract;
 pub mod notifications;
 pub mod paths;
 pub mod player;
@@ -153,6 +155,9 @@ fn fail(msg: &str) -> ! {
 }
 
 fn main() {
+    // A handoff hands the state over at start (NIRULINK_RESTORE); taken
+    // before any thread exists, since it changes the environment.
+    let handoff_in = nirulink_contract::take_restore(handoff::APP);
     let args = parse_args(std::env::args().skip(1).collect());
     if args.serve {
         std::process::exit(service::run_service(
@@ -217,7 +222,8 @@ fn main() {
     if paths::which("mpv").is_none() {
         fail("mpv is required. Run: nplay --doctor");
     }
-    let code = tui::run(a.clone(), &args.query.join(" "));
+    let _handoff = handoff::serve(&a);
+    let code = tui::run(a.clone(), &args.query.join(" "), handoff_in);
     a.shutdown();
     std::process::exit(code);
 }

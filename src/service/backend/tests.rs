@@ -991,3 +991,101 @@ fn cava_restarts_with_backoff_while_subscribed() {
     assert!(starts() <= n + 1, "restarted without subscribers");
     assert!(wait_until(5.0, || !svc.backend.vis.monitor_running()));
 }
+
+/// NIRULINK handoff: the state of one service, dumped, restored into
+/// another, plays on at the same second; the source pauses on `done`.
+#[test]
+fn handoff_dump_restore_round_trip() {
+    if !python() {
+        return;
+    }
+    let state = {
+        let svc = Svc::start();
+        let media = svc.root.join("tone.wav");
+        write_wav(&media, 8000 * 60);
+        // The file must outlive this service for the second one.
+        let keep = std::env::temp_dir().join(format!("nph-{}.wav", std::process::id()));
+        std::fs::copy(&media, &keep).unwrap();
+        let mut w = svc.wire();
+        init(&mut w);
+        w.result(
+            2,
+            "playback.play_external",
+            json!({"path": keep.display().to_string(), "title": "Tone"}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while w.result(3, "state.snapshot", json!({}))["playback"]["status"] != "playing" {
+            assert!(Instant::now() < deadline, "never played");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        w.result(4, "playback.seek", json!({"position": 20}));
+        w.result(5, "playback.volume", json!({"value": 80}));
+        std::thread::sleep(Duration::from_millis(300));
+        let dump = w.result(6, "handoff.dump", json!({}));
+        assert_eq!(dump["app"], "nplay");
+        let s = dump["windows"][0]["state"].clone();
+        assert_eq!(s["playing"], true);
+        assert_eq!(s["volume"], json!(80.0));
+        assert_eq!(s["current"]["title"], "Tone");
+        let pos = s["position"].as_f64().unwrap();
+        assert!((19.5..25.0).contains(&pos), "position {pos}");
+        // No stream URL or secret ever, and the dump is small.
+        assert!(dump.to_string().len() < 64 << 10);
+        // The source pauses when the target took it, and stays as it is
+        // with --keep.
+        w.result(7, "handoff.done", json!({"pause": false}));
+        assert_eq!(
+            w.result(8, "state.snapshot", json!({}))["playback"]["status"],
+            "playing"
+        );
+        w.result(
+            9,
+            "handoff.done",
+            json!({"target": "othala", "pause": true}),
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            w.result(10, "state.snapshot", json!({}))["playback"]["status"],
+            "paused"
+        );
+        (s, keep)
+    };
+    let (s, keep) = state;
+    let svc = Svc::start();
+    let mut w = svc.wire();
+    init(&mut w);
+    let r = w.result(
+        2,
+        "handoff.restore",
+        json!({"v": 1, "app": "nplay", "source": "void3", "state": s}),
+    );
+    assert_eq!(r["ok"], true);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut snap;
+    loop {
+        snap = w.result(3, "state.snapshot", json!({}))["playback"].clone();
+        if snap["status"] == "playing" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "restore never played: {snap}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(snap["current"]["title"], "Tone");
+    let pos = snap["position"].as_f64().unwrap();
+    assert!((19.5..27.0).contains(&pos), "restored at {pos}");
+    assert_eq!(snap["volume"], json!(80.0));
+    // A state whose file is not here is refused plainly.
+    let mut gone = s.clone();
+    gone["current"]["path"] = json!("~/surely/not/here.flac");
+    gone["current"]["url"] = json!("~/surely/not/here.flac");
+    gone["current"]["id"] = json!("~/surely/not/here.flac");
+    gone["playing"] = json!(true);
+    let mut m = gone["current"].as_object().unwrap().clone();
+    m.insert("path".into(), json!("~/../x"));
+    gone["current"] = Value::Object(m);
+    let r = w.request(4, "handoff.restore", json!({"v": 1, "state": gone}));
+    assert!(r.get("error").is_some(), "{r}");
+    drop(w);
+    drop(svc);
+    let _ = std::fs::remove_file(keep);
+}

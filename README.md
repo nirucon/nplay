@@ -47,6 +47,9 @@ through NPLAY's local control service (`nplay --serve`).
 - **Control service:** `nplay --serve` runs a headless local service with a
   documented JSON protocol ([docs/PROTOCOL.md](docs/PROTOCOL.md)); NIRUAMP and
   other tools use it.
+- **Session handoff:** with NIRUX, `nirux handoff HOST` brings what plays
+  over to the machine you sit at, at the same second, with the queue and the
+  volume; the source pauses (`--keep` leaves it playing).
 - **Privacy:** credentials never appear in process arguments or logs; logs are
   redacted, `0600`, and the state directory is `0700`.
 

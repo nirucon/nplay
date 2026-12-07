@@ -1,3 +1,24 @@
+# NPLAY 2.1.0: session handoff
+
+- **NIRUX session handoff** (`nirux handoff HOST`, NIRULINK 0.2): what plays
+  comes over to the machine you sit at, at the same second, with the queue,
+  the queue after the context, the context, shuffle, repeat and the volume.
+  A paused track comes over paused, ready to resume with Space. The source
+  pauses when the handoff is done (`--keep` leaves it playing); nothing is
+  stopped or closed there.
+- Tracks keep their stable identity (a Navidrome or Spotify id, a radio
+  URL) and never an authenticated stream or cover URL, as in
+  `session.json`. Local files are named `~`-relative and listed as file
+  references for the later files layer; on the target `~` is the target's
+  home. A track whose file is not there is reported, not guessed.
+- The terminal player answers the NIRULINK app contract on
+  `$XDG_RUNTIME_DIR/nirulink/app/PID.sock` (one thread blocked in `accept`,
+  no wakeups) and takes a handed-over state at start from
+  `NIRULINK_RESTORE`. The control service offers the same as
+  `handoff.dump`, `handoff.restore` and `handoff.done` (docs/PROTOCOL.md),
+  for NIRUAMP. Existing methods and answers are unchanged (protocol
+  conformance golden passes).
+
 # NPLAY 2.0.2: the position of a new track
 
 - Fix: when a new track started, Now Playing changed before the position of

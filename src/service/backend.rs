@@ -1897,6 +1897,25 @@ impl ServiceBackend {
             "library.scan" => self.library_scan(p)?,
             "library.stats" => self.library_stats()?,
             "service.info" => self.info(),
+            "handoff.dump" => crate::handoff::dump_value(&self.app),
+            "handoff.restore" => {
+                let r = {
+                    let _g = lock(&self.ops);
+                    crate::handoff::restore_value(
+                        &self.app,
+                        &Value::Object(p.clone()),
+                        self.ui_ref(),
+                    )
+                };
+                self.touch("playback");
+                r.map_err(|e| backend_error(&e, None))?
+            }
+            "handoff.done" => {
+                let d = crate::nirulink_contract::Done::from_value(&Value::Object(p.clone()));
+                crate::handoff::done(&self.app, &d, self.ui_ref());
+                self.touch("playback");
+                json!({"ok": true})
+            }
             _ => return Err(RpcError::method("method not found")),
         })
     }
