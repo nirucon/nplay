@@ -150,11 +150,17 @@ fn malformed_json_and_framing() {
     assert_eq!(w.read()["error"]["code"], json!(-32600));
     // Blank lines are ignored; two requests in one write; one split request.
     w.send_raw(b"\n  \r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
+    // Requests run concurrently (docs/PROTOCOL.md), so the two responses may
+    // arrive in either order; each must be a whole, exact line.
+    let mut pongs = [w.read_raw().unwrap(), w.read_raw().unwrap()];
+    pongs.sort();
     assert_eq!(
-        w.read_raw().unwrap(),
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pong\":1.5}}\n"
+        pongs,
+        [
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pong\":1.5}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"pong\":1.5}}\n",
+        ]
     );
-    assert_eq!(w.read()["id"], json!(2));
     for b in r#"{"jsonrpc":"2.0","id":"x","method":"echo","params":{"s":"åäö"}}"#.as_bytes() {
         w.send_raw(&[*b]);
     }
