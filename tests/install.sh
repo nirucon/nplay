@@ -26,7 +26,7 @@ cp "$HERE/install.sh" "$HERE/uninstall.sh" "$HERE/config.example.ini" "$SB/pkg/"
 # mpv must exist for the installer; a stub is enough here.
 printf '#!/bin/sh\nexit 0\n' > "$SB/fakebin/mpv"; chmod +x "$SB/fakebin/mpv"
 for t in cava yt-dlp notify-send librespot; do printf '#!/bin/sh\nexit 0\n' > "$SB/fakebin/$t"; chmod +x "$SB/fakebin/$t"; done
-run() { env -i HOME="$H" PATH="$SB/fakebin:/usr/bin:/bin" TERM=dumb "$@" </dev/null; }
+run() { env -i HOME="$H" PATH="$SB/fakebin:/usr/bin:/bin" TERM=dumb NPLAY_NIRUSPOT="${NPLAY_NIRUSPOT:-0}" "$@" </dev/null; }
 run bash "$SB/pkg/install.sh" --prebuilt >"$SB/out" 2>&1 || { cat "$SB/out"; fail "install failed"; }
 [ -x "$H/.local/bin/nplay" ] || fail "no binary"
 "$H/.local/bin/nplay" --version | grep -q '^NPLAY 2\.' || fail "wrong binary: $("$H/.local/bin/nplay" --version)"
@@ -58,4 +58,20 @@ cp "$BIN" "$REL/nplay"; (cd "$REL" && sha256sum nplay > SHA256SUMS)
 run env NPLAY_RELEASE_URL="file://$REL" bash "$SRC/install.sh" >"$SB/out" 2>&1 || { cat "$SB/out"; fail "auto install failed"; }
 grep -q "Downloading the prebuilt NPLAY $V" "$SB/out" || { cat "$SB/out"; fail "wrong version in download"; }
 "$H/.local/bin/nplay" --version | grep -q "^NPLAY $V" || fail "auto install binary"
+# NIRUSPOT: downloaded beside nplay and checked against the pin in install.sh;
+# a wrong checksum is refused, a current one is kept.
+NS="$SB/niruspot-rel"; mkdir -p "$NS"
+NSV=$(sed -n 's/^NIRUSPOT_VERSION=//p' "$HERE/install.sh")
+printf '#!/bin/sh\necho "niruspot %s (librespot 0.8.0)"\n' "$NSV" > "$NS/niruspot"
+SUM=$(sha256sum "$NS/niruspot" | awk '{print $1}')
+sed "s/^NIRUSPOT_SHA256=.*/NIRUSPOT_SHA256=$SUM/" "$HERE/install.sh" > "$SRC/install.sh"
+rm -f "$H/.local/bin/niruspot"
+run env NPLAY_NIRUSPOT=1 NIRUSPOT_RELEASE_URL="file://$NS" NPLAY_RELEASE_URL="file://$REL" bash "$SRC/install.sh" >"$SB/out" 2>&1 || { cat "$SB/out"; fail "install with niruspot failed"; }
+[ -x "$H/.local/bin/niruspot" ] || { cat "$SB/out"; fail "niruspot not installed"; }
+grep -q "NIRUSPOT $NSV: .*SHA-256 verified" "$SB/out" || fail "no niruspot verification line"
+rm -f "$H/.local/bin/niruspot"
+sed "s/^NIRUSPOT_SHA256=.*/NIRUSPOT_SHA256=0000/" "$HERE/install.sh" > "$SRC/install.sh"
+run env NPLAY_NIRUSPOT=1 NIRUSPOT_RELEASE_URL="file://$NS" NPLAY_RELEASE_URL="file://$REL" bash "$SRC/install.sh" >"$SB/out" 2>&1 || fail "a bad niruspot must not fail the install"
+[ ! -e "$H/.local/bin/niruspot" ] || fail "tampered niruspot installed"
+grep -q "NIRUSPOT failed SHA-256" "$SB/out" || fail "no niruspot checksum message"
 echo "install/uninstall ok"

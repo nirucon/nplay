@@ -1555,9 +1555,9 @@ impl ServiceBackend {
     ) -> Result<Value, RpcError> {
         if !self.app.spotify.local.available() {
             return Err(backend_error(
-                "librespot is not installed",
+                "no local Spotify engine (niruspot or librespot) is installed",
                 Some(
-                    json!({"remedy": "Install librespot for local Spotify playback, or use an external Spotify Connect device"}),
+                    json!({"remedy": "Run nirux update (it installs niruspot) or install niruspot or librespot for local Spotify playback, or use an external Spotify Connect device"}),
                 ),
             ));
         }

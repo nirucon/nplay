@@ -357,14 +357,14 @@ impl App {
         let fallback = local && !self.spotify.local.available();
         if fallback {
             warn!(
-                "librespot unavailable · trying external Spotify Connect for request {request} track={}",
+                "local Spotify engine unavailable · trying external Spotify Connect for request {request} track={}",
                 t.id
             );
             local = false;
         }
         if let Some(u) = ui {
             u.status(if fallback {
-                "Spotify · librespot missing · trying Connect device…"
+                "Spotify · no local engine · trying Connect device…"
             } else if local {
                 "Spotify · starting locally…"
             } else {
@@ -429,7 +429,7 @@ impl App {
                 if fallback {
                     Error::new(
                         e.kind.clone(),
-                        format!("Local Spotify engine (librespot) is not installed and no external Spotify Connect device is available · {e}"),
+                        format!("Local Spotify engine (niruspot) is not installed and no external Spotify Connect device is available · {e}"),
                     )
                 } else {
                     e

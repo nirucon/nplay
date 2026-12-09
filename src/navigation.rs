@@ -1003,7 +1003,7 @@ impl App {
             "spotify:local-authorize" => {
                 ui.loading(
                     "SPOTIFY · LOCAL PLAYBACK",
-                    "Starting explicit librespot authorization · browser may open…",
+                    "Starting local engine authorization · browser may open…",
                     Vec::new(),
                 );
                 let app = self.arc();
@@ -1239,7 +1239,7 @@ impl App {
                         if self.spotify.local.available() {
                             "ready"
                         } else {
-                            "librespot required"
+                            "niruspot required (nirux update)"
                         }
                     ),
                 ),
@@ -1409,7 +1409,7 @@ impl App {
                 Row::entry(
                     "START LOCAL ENGINE",
                     "spotify:local-start",
-                    "Start librespot silently · never opens browser",
+                    "Start the local engine silently · never opens browser",
                 ),
                 Row::entry(
                     "AUTHORIZE / REAUTHORIZE",
@@ -1442,14 +1442,15 @@ impl App {
         let v = e.version();
         let mut rows = vec![
             Row::entry(
-                "LIBRESPOT",
+                "ENGINE BINARY",
                 "",
                 if v.is_empty() {
-                    "not installed".into()
+                    "not installed · niruspot comes with nirux update".into()
                 } else {
                     v
                 },
             ),
+            Row::entry("ENGINE CHOICE", "", c.get("spotify_local_engine", "auto")),
             Row::entry(
                 "ENGINE",
                 "",

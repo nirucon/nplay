@@ -16,13 +16,19 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 ASSUME_YES=0
 MODE=auto
+NIRUSPOT=${NPLAY_NIRUSPOT:-1}
+# The local Spotify engine NPLAY prefers: pinned version and SHA-256 of its
+# x86_64 binary (https://github.com/nirucon/niruspot).
+NIRUSPOT_VERSION=0.1.0
+NIRUSPOT_SHA256=73d58cde68f32c5c007515b73c2165cbee25fa9ed795b6939e8ca5dd257f6f32
 [[ ${NPLAY_ASSUME_YES:-${NIRUX_ASSUME_YES:-0}} == 1 ]] && ASSUME_YES=1
 for arg in "$@"; do
  case "$arg" in
   -y|--yes) ASSUME_YES=1 ;;
   --build) MODE=build ;;
   --prebuilt) MODE=prebuilt ;;
-  -h|--help) echo "usage: ./install.sh [--build|--prebuilt] [--yes]   (--yes installs missing packages without asking)"; exit 0 ;;
+  --no-niruspot) NIRUSPOT=0 ;;
+  -h|--help) echo "usage: ./install.sh [--build|--prebuilt] [--yes] [--no-niruspot]   (--yes installs missing packages without asking)"; exit 0 ;;
   *) echo "unknown option: $arg (try --help)" >&2; exit 2 ;;
  esac
 done
@@ -65,11 +71,8 @@ command -v mpv >/dev/null || required+=(mpv)
 command -v cava >/dev/null || recommended+=(cava)
 command -v yt-dlp >/dev/null || recommended+=(yt-dlp)
 command -v notify-send >/dev/null || recommended+=(notify)
-if ! command -v librespot >/dev/null 2>&1; then
- if [[ $PM == pacman ]] && pacman -Si librespot >/dev/null 2>&1; then recommended+=(librespot)
- elif [[ $PM == apt ]] && apt-cache show librespot >/dev/null 2>&1; then recommended+=(librespot)
- fi
-fi
+# Local Spotify playback uses NIRUSPOT (installed below, pinned and verified);
+# a distribution librespot is used only when NIRUSPOT is absent.
 install_deps(){
  pkgs=("${required[@]}" "${recommended[@]}"); [[ ${#pkgs[@]} -gt 0 ]] || return 0
  [[ $PM != unknown ]] || { printf "${R}Automatic dependency installation is unavailable for this distribution.${N}\nMissing: %s\nInstall these packages, then rerun.\n" "${pkgs[*]}"; [[ ${#required[@]} -eq 0 ]] && return 0; exit 1; }
@@ -162,6 +165,24 @@ if [[ -d $APPDEST ]]; then
  printf "  ${G}✓${N} Removed the Python NPLAY 1.x program ($APPDEST)\n"
 fi
 [[ -f "$CFG/config.ini" ]] || { [[ -f "$ROOT/config.example.ini" ]] && cp "$ROOT/config.example.ini" "$CFG/config.ini" && chmod 600 "$CFG/config.ini"; } || :
+# NIRUSPOT, the local Spotify engine: kept when a current one is installed
+# (NIRUX installs it too), else downloaded and checked against the pin.
+niruspot_have(){ local v; v=$("$1" --version 2>/dev/null | awk '{print $2}'); [[ $v == "$NIRUSPOT_VERSION" ]]; }
+install_niruspot(){
+ local cur; cur=$(command -v niruspot 2>/dev/null || :)
+ if [[ -n $cur ]] && niruspot_have "$cur"; then printf "  ${G}✓${N} NIRUSPOT $NIRUSPOT_VERSION: $cur\n"; return 0; fi
+ [[ $(uname -m) == x86_64 ]] || { printf "  ${Y}•${N} NIRUSPOT: no prebuilt binary for $(uname -m) (local Spotify needs niruspot or librespot)\n"; return 0; }
+ local url="${NIRUSPOT_RELEASE_URL:-https://github.com/nirucon/niruspot/releases/download/v${NIRUSPOT_VERSION}}" f="$BIN/niruspot.new.$$"
+ if command -v curl >/dev/null; then curl -fsSL --retry 3 -o "$f" "$url/niruspot" || { rm -f "$f"; f=""; }
+ elif command -v wget >/dev/null; then wget -qO "$f" "$url/niruspot" || { rm -f "$f"; f=""; }
+ else f=""; fi
+ if [[ -z $f ]]; then printf "  ${Y}•${N} NIRUSPOT: download failed; local Spotify needs niruspot or librespot (rerun later)\n"; return 0; fi
+ if [[ $(sha256sum "$f" | awk '{print $1}') != "$NIRUSPOT_SHA256" ]]; then rm -f "$f"; printf "  ${R}✗${N} NIRUSPOT failed SHA-256 verification; not installed\n"; return 0; fi
+ chmod 0755 "$f"
+ if ! "$f" --version >/dev/null 2>&1; then rm -f "$f"; printf "  ${Y}•${N} NIRUSPOT does not run here (needs glibc and libpulse); local Spotify needs librespot\n"; return 0; fi
+ mv -f "$f" "$BIN/niruspot"; printf "  ${G}✓${N} NIRUSPOT $NIRUSPOT_VERSION: $BIN/niruspot (SHA-256 verified)\n"
+}
+[[ $NIRUSPOT == 1 ]] && install_niruspot
 cat > "$APPS/nplay.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -173,5 +194,5 @@ Categories=Audio;AudioVideo;Player;
 EOF
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" >/dev/null 2>&1 || :
 printf "  ${G}✓${N} Program: $BIN/nplay ($("$BIN/nplay" --version))\n  ${G}✓${N} Persistent data preserved: $DATA\n  ${G}✓${N} Configuration preserved: $CFG\n  ${G}✓${N} Pre-upgrade state backup: $BACKUP\n"
-printf "\nCAPABILITIES\n  %-16s %s\n" "mpv" "$(command -v mpv >/dev/null && echo ready || echo missing)"; printf "  %-16s %s\n" "CAVA" "$(command -v cava >/dev/null && echo ready || echo unavailable)"; printf "  %-16s %s\n" "Spotify" "Web API + local librespot"; printf "  %-16s %s\n" "librespot" "$(command -v librespot >/dev/null && echo ready || echo optional / install for local Spotify)"; printf "  %-16s %s\n" "YouTube" "$(command -v yt-dlp >/dev/null && echo ready || echo unavailable)"; printf "  %-16s %s\n" "Artwork" "kitty graphics protocol (kitty, NIRUTERM), text fallback elsewhere"; printf "  %-16s %s\n" "MPRIS2" "built in (needs a D-Bus session)"; printf "  %-16s %s\n" "Notifications" "$(command -v notify-send >/dev/null && echo available || echo optional / unavailable)"
+printf "\nCAPABILITIES\n  %-16s %s\n" "mpv" "$(command -v mpv >/dev/null && echo ready || echo missing)"; printf "  %-16s %s\n" "CAVA" "$(command -v cava >/dev/null && echo ready || echo unavailable)"; printf "  %-16s %s\n" "Spotify" "Web API + local NIRUSPOT"; printf "  %-16s %s\n" "Spotify engine" "$( (command -v niruspot || { [[ -x $BIN/niruspot ]] && echo "$BIN/niruspot"; } || command -v librespot || echo 'missing: local Spotify needs niruspot') 2>/dev/null)"; printf "  %-16s %s\n" "YouTube" "$(command -v yt-dlp >/dev/null && echo ready || echo unavailable)"; printf "  %-16s %s\n" "Artwork" "kitty graphics protocol (kitty, NIRUTERM), text fallback elsewhere"; printf "  %-16s %s\n" "MPRIS2" "built in (needs a D-Bus session)"; printf "  %-16s %s\n" "Notifications" "$(command -v notify-send >/dev/null && echo available || echo optional / unavailable)"
 printf "\n${B}NPLAY is ready.${N}\nRun: nplay\nDoctor: nplay --doctor\n"

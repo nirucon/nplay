@@ -211,6 +211,7 @@ fn defaults() -> Vec<(&'static str, String)> {
         ("spotify_device_id", ""),
         ("spotify_device_name", ""),
         ("spotify_playback", "local"),
+        ("spotify_local_engine", "auto"),
         ("spotify_local_name", "NPLAY"),
         ("spotify_local_backend", "pulseaudio"),
         ("spotify_local_bitrate", "320"),

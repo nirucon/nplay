@@ -650,3 +650,115 @@ fn sigkill_of_owner_kills_receiver() {
     let _ = child.wait();
     assert!(gone(&sb, Some(pid)), "PR_SET_PDEATHSIG did not fire");
 }
+
+// --- NIRUSPOT (2.1.1) ----------------------------------------------------------
+
+#[test]
+fn auto_prefers_niruspot_over_librespot() {
+    let sb = Sandbox::new();
+    let both = sb.root.join("both");
+    let only = sb.root.join("only");
+    std::fs::create_dir_all(&both).unwrap();
+    std::fs::create_dir_all(&only).unwrap();
+    for (dir, name) in [
+        (&both, "librespot"),
+        (&both, "niruspot"),
+        (&only, "librespot"),
+    ] {
+        std::os::unix::fs::symlink(FAKE, dir.join(name)).unwrap();
+    }
+    let p = |d: &PathBuf| std::ffi::OsString::from(format!("{}:/nonexistent", d.display()));
+    assert_eq!(
+        resolve_engine_in("auto", &p(&both)),
+        Some(both.join("niruspot"))
+    );
+    assert_eq!(
+        resolve_engine_in("", &p(&both)),
+        Some(both.join("niruspot"))
+    );
+    assert_eq!(
+        resolve_engine_in("librespot", &p(&both)),
+        Some(both.join("librespot"))
+    );
+    assert_eq!(
+        resolve_engine_in("auto", &p(&only)),
+        Some(only.join("librespot"))
+    );
+    assert_eq!(resolve_engine_in("niruspot", &p(&only)), None);
+    let empty = std::ffi::OsString::from("/nonexistent");
+    assert_eq!(resolve_engine_in("auto", &empty), None);
+}
+
+#[test]
+fn niruspot_processes_are_receivers() {
+    let a = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    assert!(is_librespot_argv(&a(&[
+        "/home/u/.local/bin/niruspot",
+        "--cache",
+        "/c"
+    ])));
+    assert!(is_librespot_argv(&a(&[
+        "python3",
+        "/x/bin/niruspot",
+        "--cache",
+        "/c"
+    ])));
+    assert!(!is_librespot_argv(&a(&["/usr/bin/spotify"])));
+}
+
+#[test]
+fn niruspot_engine_lifecycle_and_name() {
+    let sb = Sandbox::new();
+    sb.authorize();
+    std::os::unix::fs::symlink(FAKE, sb.bin.join("niruspot")).unwrap();
+    let mut o = sb.options(&[]);
+    o.binary = Some(sb.bin.join("niruspot"));
+    let e = LocalSpotifyEngine::with_options(o);
+    assert_eq!(e.engine_name(), "niruspot");
+    e.start(false).unwrap();
+    let pid = e.pid().unwrap();
+    assert!(wait_for(
+        || find_receivers(&sb.cache, &[]) == vec![pid],
+        8.0
+    ));
+    e.close();
+    assert!(wait_for(|| !alive(pid), 5.0));
+}
+
+#[test]
+fn exit_3_at_start_means_not_authorized() {
+    let sb = Sandbox::new();
+    sb.authorize();
+    let e = LocalSpotifyEngine::with_options(sb.options(&[(
+        "FAKE_LIBRESPOT_EXIT",
+        "3:Spotify rejected the cached credentials · authorize again: Spotify → Local playback → AUTHORIZE",
+    )]));
+    let err = e.start(false).unwrap_err();
+    assert!(super::super::is_not_authorized(&err), "{err:?}");
+    assert!(last_error_line(e.log_path()).contains("AUTHORIZE"));
+}
+
+#[test]
+fn other_exit_shows_the_engine_error() {
+    let sb = Sandbox::new();
+    sb.authorize();
+    let e = LocalSpotifyEngine::with_options(sb.options(&[(
+        "FAKE_LIBRESPOT_EXIT",
+        "1:no audio output (is PipeWire-pulse running?)",
+    )]));
+    let err = e.start(false).unwrap_err();
+    assert!(err.message.contains("no audio output"), "{}", err.message);
+}
+
+#[test]
+fn last_error_line_takes_the_newest_error() {
+    let sb = Sandbox::new();
+    let log = sb.root.join("engine.log");
+    std::fs::write(
+        &log,
+        "2026-12-09 20:00:00 ERROR niruspot: old problem\n2026-12-09 20:00:01 INFO  niruspot: ready\n2026-12-09 20:00:02 ERROR niruspot: new problem · detail\n",
+    )
+    .unwrap();
+    assert_eq!(last_error_line(&log), "new problem · detail");
+    assert_eq!(last_error_line(&sb.root.join("missing")), "");
+}

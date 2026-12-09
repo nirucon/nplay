@@ -24,7 +24,7 @@ The installer replaces the binary atomically. Existing configuration, secrets, l
 
 NPLAY 2.0.0 opens every 1.x file unchanged: `library.db` (same schema), `statistics.sqlite3`, `session.json`, `config.ini`, `secrets.ini`, the librespot credentials and the artwork cache. The installer backs these up to `~/.local/state/nplay/upgrades/TIMESTAMP/`, removes the 1.x program code in `~/.local/lib/nplay` and its launcher script, and stops a running 1.x control service (SIGTERM, which saves the session) so that NIRUAMP starts the new one. A terminal NPLAY 1.x that is still open keeps playing until you quit it. Python, Mutagen and the Python D-Bus bindings are no longer needed.
 
-librespot is optional. If it is unavailable, Spotify can use an external Spotify Connect device, including a separately managed `go-librespot` receiver. NPLAY's managed Local Playback mode still requires a librespot binary with a working audio backend.
+Local Spotify playback uses NIRUSPOT (`niruspot`), which the installer downloads beside `nplay` (pinned version, SHA-256 checked; `--no-niruspot` skips it) and NIRUX installs with NPLAY. A distribution `librespot` works too and is used when NIRUSPOT is absent. Without either, Spotify can use an external Spotify Connect device, including a separately managed `go-librespot` receiver.
 
 After installation:
 
@@ -58,6 +58,6 @@ Navidrome password changes. If such logs were ever copied elsewhere, change the
 Navidrome password.
 
 ## Spotify local authorization persistence (1.1.3)
-Local librespot authorization is a one-time step under normal operation. Credentials are stored in NPLAY's persistent XDG data directory and are reused across NPLAY restarts and code upgrades. Reauthorization is only expected if credentials are removed/revoked, Spotify invalidates them, or the user explicitly disconnects/resets Spotify.
+Local engine authorization is a one-time step under normal operation. Credentials are stored in NPLAY's persistent XDG data directory and are reused across NPLAY restarts and code upgrades. Reauthorization is only expected if credentials are removed/revoked, Spotify invalidates them, or the user explicitly disconnects/resets Spotify.
 
 Upgrading from 1.8.0 or older: a librespot receiver that an older NPLAY left running (it kept playing after NPLAY quit) is stopped automatically the next time NPLAY starts local Spotify playback; `nplay --doctor` lists any such orphan.

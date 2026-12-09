@@ -1,3 +1,26 @@
+# NPLAY 2.1.1: NIRUSPOT, the local Spotify engine
+
+- **NIRUSPOT.** Local Spotify playback now prefers `niruspot`
+  ([nirucon/niruspot](https://github.com/nirucon/niruspot)), a lean receiver
+  on the librespot crates that works the same on Arch, Debian and Void
+  (Debian and Void have no librespot package, so local Spotify had no sound
+  there). `librespot` is still used when NIRUSPOT is absent;
+  `spotify_local_engine = auto|niruspot|librespot|PATH` chooses. Same flags,
+  same cache: credentials authorized with librespot keep working.
+- The login persists: the reusable credentials stay in
+  `~/.local/share/nplay/spotify-local/` (0600) and are reused at every start;
+  `nplay --doctor` adds a `spotify login` line (stored or not, never the
+  content) and names the engine in use (`local engine niruspot ...`).
+- Clearer errors: an engine that exits because Spotify wants a new
+  authorization (NIRUSPOT exit status 3, also for "Premium required") shows
+  the AUTHORIZE hint at once instead of a registration timeout; other exits
+  show the engine's own error line.
+- The installer installs NIRUSPOT 0.1.0 beside `nplay` (pinned, SHA-256
+  checked; `--no-niruspot` skips it) and no longer suggests the distribution
+  librespot package. NIRUX installs it with NPLAY.
+- Texts say "local engine" instead of "librespot"; Now Playing shows
+  `SPOTIFY · LOCAL`.
+
 # NPLAY 2.1.0: session handoff
 
 - **NIRUX session handoff** (`nirux handoff HOST`, NIRULINK 0.2): what plays

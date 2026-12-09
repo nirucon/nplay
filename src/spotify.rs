@@ -926,9 +926,24 @@ impl Spotify {
         let mut last: Vec<Meta> = Vec::new();
         while Instant::now() < deadline {
             if !self.local.running() {
+                // NIRUSPOT logs one clear ERROR line before it exits.
+                let detail = local::last_error_line(self.local.log_path());
+                if detail.contains("AUTHORIZE") || detail.contains("Premium") {
+                    warn!("local engine stopped: {detail}");
+                    return Err(WaitError::Other(if detail.contains("Premium") {
+                        Error::new(ErrorKind::Authentication, detail)
+                    } else {
+                        not_authorized()
+                    }));
+                }
                 return Err(WaitError::Other(Error::new(
                     ErrorKind::Playback,
-                    "Local Spotify engine stopped · open Spotify → Local playback → Diagnostics",
+                    if detail.is_empty() {
+                        "Local Spotify engine stopped · open Spotify → Local playback → Diagnostics"
+                            .to_string()
+                    } else {
+                        format!("Local Spotify engine stopped · {detail}")
+                    },
                 )));
             }
             match self.devices() {
@@ -952,7 +967,7 @@ impl Spotify {
             names.join(", ")
         };
         warn!(
-            "librespot device registration timeout · visible_devices={names} · engine_running={}",
+            "local engine device registration timeout · visible_devices={names} · engine_running={}",
             if self.local.running() {
                 "True"
             } else {

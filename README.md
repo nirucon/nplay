@@ -10,7 +10,7 @@ Minimalist, keyboard-first terminal music, radio and podcast player built around
 
 NPLAY is the music player I live in: one terminal UI for my local library,
 Navidrome, Spotify, YouTube audio and Sveriges Radio, driven entirely from
-the keyboard. Playback is done by mpv (and librespot or Spotify Connect for
+the keyboard. Playback is done by mpv (and NIRUSPOT, librespot or Spotify Connect for
 Spotify); NPLAY itself is one static Rust binary (since 2.0.0; 1.x was Python).
 
 NPLAY is a complete, standalone player. It does not need NIRUX, X11, a display
@@ -26,8 +26,9 @@ through NPLAY's local control service (`nplay --serve`).
   your files).
 - **Navidrome / Subsonic:** browse and stream music, albums and playlists.
 - **Spotify (Premium, optional):** browsing through the official Web API and
-  playback through a local librespot receiver or any Spotify Connect device
-  (including go-librespot). No Spotify password or client secret is stored.
+  playback through a local receiver (NIRUSPOT, a lean engine on the
+  librespot crates, or librespot) or any Spotify Connect device (including
+  go-librespot). No Spotify password or client secret is stored.
 - **YouTube:** search and audio playback with yt-dlp.
 - **Sveriges Radio:** live channels and podcasts, plus your own radio streams.
 - **Playback:** queue, favorites, history, cross-source playlists, bookmarks,
@@ -61,8 +62,10 @@ through NPLAY's local control service (`nplay --serve`).
   derivatives. Tags, embedded artwork, MPRIS and HTTPS are built in.
 - Recommended: `cava` (visualizer), `yt-dlp` (YouTube), `notify-send`
   (notifications).
-- Optional: `librespot` for local Spotify playback (the installer only offers
-  it when your repository has it), kitty or NIRUTERM for image artwork.
+- Local Spotify playback: [NIRUSPOT](https://github.com/nirucon/niruspot),
+  installed (pinned and SHA-256 checked) by the installer and by NIRUX; a
+  distribution `librespot` is used when NIRUSPOT is absent
+  (`--no-niruspot` skips it). Optional: kitty or NIRUTERM for image artwork.
 
 ## Installation
 
@@ -175,7 +178,7 @@ Reference: [CONFIGURATION.md](CONFIGURATION.md) (all keys, Spotify setup),
 | `~/.config/nplay/` | `config.ini`, `secrets.ini`, `themes/` |
 | `~/.local/share/nplay/library.db` | Local index, playlists, favorites, history, resume positions, custom radio stations |
 | `~/.local/share/nplay/statistics.sqlite3` | Listening statistics and the offline sync queue |
-| `~/.local/share/nplay/spotify-local/` | Local librespot credentials |
+| `~/.local/share/nplay/spotify-local/` | Local Spotify engine credentials (kept across updates) |
 | `~/.local/state/nplay/` | Session state, `nplay.log`, `mpv.log`, upgrade backups (`upgrades/`) |
 | `$XDG_RUNTIME_DIR/nplay/` | mpv IPC socket, CAVA config and the control-service socket |
 
@@ -188,8 +191,9 @@ respected.
   privacy of logs and runtime files, with a one-line fix for each warning.
 - **No visualizer / no YouTube.** Install `cava` or `yt-dlp`; NPLAY works
   without them and says what is missing.
-- **Spotify local playback fails.** It needs Premium and a `librespot` binary
-  with a working audio backend; otherwise choose an external Spotify Connect
+- **Spotify local playback fails.** It needs Premium and the local engine
+  (`niruspot`, or `librespot`) with a working audio output (`niruspot
+  --test-tone 2` checks it); otherwise choose an external Spotify Connect
   device under **Spotify → Devices**. Local authorization is a one-time step.
 - **Double audio after quitting (older versions).** Since 1.8.1 a librespot
   receiver left running by an older NPLAY is stopped automatically;
@@ -261,7 +265,7 @@ release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Status, disclaimer and how it's made
 
-**Status: beta.** Local music, Navidrome, Sveriges Radio and YouTube are solid and covered by unit and service tests. Spotify depends on Spotify's APIs and on librespot.
+**Status: beta.** Local music, Navidrome, Sveriges Radio and YouTube are solid and covered by unit and service tests. Spotify depends on Spotify's APIs and on the librespot crates (through NIRUSPOT).
 
 NIRUX and every niru* project are made by me, Nicklas Rudolfsson
 ([@nirucon](https://github.com/nirucon)), for me. They are tailored to my own

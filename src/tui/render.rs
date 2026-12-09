@@ -647,11 +647,7 @@ fn draw_home(buf: &mut Buffer, st: &TuiState, cx: &Ctx, s: &Styles, h: i32, w: i
     let mut meta = t.source.to_uppercase();
     if t.source == "spotify" {
         let local = app.cfg.get("spotify_playback", "local") == "local";
-        meta += if local {
-            " · LIBRESPOT"
-        } else {
-            " · CONNECT"
-        };
+        meta += if local { " · LOCAL" } else { " · CONNECT" };
         if local {
             if !tele.active {
                 meta += " · PAUSED";

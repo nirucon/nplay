@@ -80,6 +80,7 @@ Relevant config keys:
 spotify_enabled = false
 spotify_client_id =
 spotify_playback = local
+spotify_local_engine = auto
 spotify_local_name = NPLAY
 spotify_local_backend = pulseaudio
 spotify_local_bitrate = 320
@@ -88,18 +89,20 @@ spotify_local_volume = 70
 
 `spotify_playback` accepts:
 
-- `local` — NPLAY manages a local `librespot` receiver. The binary must be installed and built with a usable audio backend, normally PulseAudio.
+- `local`: NPLAY manages a local receiver, NIRUSPOT (`niruspot`) or `librespot`, which plays through PulseAudio/PipeWire (NIRUSPOT falls back to ALSA).
 - `connect` — use an external Spotify Connect device such as a phone, speaker, browser player or an independently managed `go-librespot` daemon.
 
-If `local` is selected but `librespot` is missing, NPLAY tries an available external Connect device for that playback request without rewriting the saved preference. If no external device exists either, the error explains both options. `go-librespot` is an external Connect receiver, not a replacement for NPLAY's managed Local Playback engine, and does not require Rust tooling when a prebuilt binary is available.
+`spotify_local_engine` chooses that receiver: `auto` (default) prefers `niruspot` and falls back to `librespot`; `niruspot` or `librespot` use only that one; a path names a binary. Both take the same flags and share the credentials, so switching needs no new authorization.
+
+If `local` is selected but no engine is installed, NPLAY tries an available external Connect device for that playback request without rewriting the saved preference. If no external device exists either, the error explains both options. `go-librespot` is an external Connect receiver, not a replacement for NPLAY's managed Local Playback engine, and does not require Rust tooling when a prebuilt binary is available.
 
 Spotify Development Mode has account/app limits controlled by Spotify. A Premium account is required. If Spotify changes API availability or scopes, NPLAY reports the provider error without affecting Local/Navidrome/SR/YouTube.
 
 
 ## Spotify local authorization persistence (1.1.3)
-Local librespot authorization is a one-time step under normal operation. Credentials are stored in NPLAY's persistent XDG data directory and are reused across NPLAY restarts and code upgrades. Reauthorization is only expected if credentials are removed/revoked, Spotify invalidates them, or the user explicitly disconnects/resets Spotify.
+Local engine authorization is a one-time step under normal operation: the engine stores Spotify's reusable login (not a short-lived token) in `~/.local/share/nplay/spotify-local/system-cache/credentials.json` (0600) and reuses it at every start, so reboots, suspend, network loss and updates of NPLAY, NIRUSPOT or NIRUX need no new sign-in. `nplay --doctor` shows whether it is stored (never its content). Credentials are stored in NPLAY's persistent XDG data directory and are reused across NPLAY restarts and code upgrades. Reauthorization is only expected if credentials are removed/revoked, Spotify invalidates them, or the user explicitly disconnects/resets Spotify.
 
-Since 1.8.1 NPLAY checks for librespot's cached `credentials.json` before starting the local receiver. Without it, local playback fails immediately with "Local Spotify playback is not authorized yet · choose Spotify → Local playback → AUTHORIZE" (in NIRUAMP: Settings → Sources → Spotify → AUTHORIZE LOCAL). REAUTHORIZE keeps the previous credentials if the new authorization fails. The receiver is shared between a terminal NPLAY and the NPLAY service and always stops with the NPLAY process that started it; see ARCHITECTURE.md, "Local receiver lifecycle and ownership".
+Since 1.8.1 NPLAY checks for the engine's cached `credentials.json` before starting the local receiver. Without it, local playback fails immediately with "Local Spotify playback is not authorized yet · choose Spotify → Local playback → AUTHORIZE" (in NIRUAMP: Settings → Sources → Spotify → AUTHORIZE LOCAL). REAUTHORIZE keeps the previous credentials if the new authorization fails. The receiver is shared between a terminal NPLAY and the NPLAY service and always stops with the NPLAY process that started it; see ARCHITECTURE.md, "Local receiver lifecycle and ownership".
 
 
 ## Large local libraries (1.1.3)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""librespot stand-in for NPLAY lifecycle tests.
+"""librespot / NIRUSPOT stand-in for NPLAY lifecycle tests.
 
 It plays nothing and never contacts Spotify. It records its pid and argv, and
 with --enable-oauth it prints a consent URL like librespot ("Browse to: …")
@@ -10,6 +10,8 @@ Environment:
   FAKE_LIBRESPOT_RECORD      append one JSON line {pid, ppid, argv} per start
   FAKE_LIBRESPOT_AUTH        "ok" (default) or "deny" (never write credentials)
   FAKE_LIBRESPOT_AUTH_DELAY  seconds before credentials are written (0.4)
+  FAKE_LIBRESPOT_EXIT        "CODE:MESSAGE": log MESSAGE as a NIRUSPOT ERROR line
+                             and exit with CODE at once (3 = needs authorization)
 """
 import json
 import os
@@ -19,7 +21,11 @@ import time
 
 argv = sys.argv[1:]
 if "--version" in argv:
-    print("librespot 0.8.0 (NPLAY test fake)")
+    name = os.path.basename(sys.argv[0])
+    if name.startswith("niruspot"):
+        print("niruspot 0.1.0 (librespot 0.8.0) (NPLAY test fake)")
+    else:
+        print("librespot 0.8.0 (NPLAY test fake)")
     raise SystemExit(0)
 
 
@@ -38,6 +44,13 @@ if record:
         f.write(json.dumps({"pid": os.getpid(), "ppid": os.getppid(), "argv": argv}) + "\n")
 
 signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+
+exit_spec = os.environ.get("FAKE_LIBRESPOT_EXIT")
+if exit_spec:
+    code, _, message = exit_spec.partition(":")
+    sys.stderr.write(time.strftime("%Y-%m-%d %H:%M:%S") + " ERROR niruspot: " + message + "\n")
+    sys.stderr.flush()
+    raise SystemExit(int(code))
 
 if "--enable-oauth" in argv:
     print("Browse to: https://accounts.spotify.com/authorize?client_id=fake&state=test", flush=True)

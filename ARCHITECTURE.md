@@ -40,7 +40,7 @@ Local librespot process startup, Spotify Connect registration and Player API act
 
 ### Local receiver lifecycle and ownership (1.8.1)
 
-The managed librespot receiver never outlives NPLAY and there is never more than one per cache directory (`~/.local/share/nplay/spotify-local/cache`):
+The managed receiver (NIRUSPOT, or librespot when NIRUSPOT is absent; both take the same flags and cache) never outlives NPLAY and there is never more than one per cache directory (`~/.local/share/nplay/spotify-local/cache`):
 
 - **Dies with its owner.** librespot runs in its own process group and is started with `PR_SET_PDEATHSIG=SIGKILL` (Linux, `prctl` in `pre_exec`), so a crash or SIGKILL of NPLAY kills it too. The death signal is tied to the *thread* that forked, so every spawn goes through one long-lived spawner thread, never a short-lived worker. Normal quit, Ctrl+C, SIGTERM and SIGHUP (terminal closed) in the terminal UI, and SIGTERM, SIGINT, SIGHUP, `service.shutdown` and `--idle-exit` in the service, all run an orderly `close()` (SIGTERM, then SIGKILL after 3 s); `close()` also refuses later starts, so a Spotify pause still in flight at exit cannot respawn the receiver. An `atexit` hook closes any engine left open.
 - **One receiver per cache.** Before spawning, NPLAY takes a flock (`$XDG_RUNTIME_DIR/nplay/librespot-<hash>.lock`) and scans `/proc` for librespot processes of the same user whose argv has the same `--cache` path (verified in `/proc/<pid>/cmdline`, not by pid alone). A pid file next to the lock (`librespot-<hash>.json`, 0600) records the current receiver and its owner.

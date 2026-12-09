@@ -223,8 +223,8 @@ others; old clients ignore unknown methods):
   `"code":"spotify_local_unauthorized","remedy":"spotify.local_authorize"`.
 
 Local receiver state (1.2): capabilities `spotify_local_authorize` (the
-command exists), `spotify_local` (librespot installed) and
-`spotify_local_authorized` (librespot credentials cached); `settings.get`
+command exists), `spotify_local` (a local engine, niruspot or librespot, installed) and
+`spotify_local_authorized` (engine credentials cached); `settings.get`
 `spotify` adds `playback` (`local`/`connect`), `local_available`,
 `local_authorized`, `local_running` and `local_authorizing`. A client hides
 its authorize control when `spotify_local_authorize` is absent (NPLAY ≤ 1.8.0).

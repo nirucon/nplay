@@ -110,11 +110,40 @@ fn basename(a: &str) -> &str {
     a.rsplit('/').next().unwrap_or(a)
 }
 
+/// A local engine process: NIRUSPOT or librespot (same flags, same cache).
 fn is_librespot_argv(argv: &[String]) -> bool {
     // Native binary: argv[0]; script wrappers: interpreter + script path.
-    argv.iter()
-        .take(3)
-        .any(|a| basename(a).starts_with("librespot"))
+    argv.iter().take(3).any(|a| {
+        let b = basename(a);
+        b.starts_with("librespot") || b.starts_with("niruspot")
+    })
+}
+
+/// Engines NPLAY can drive, in order of preference.
+pub const ENGINE_BINARIES: &[&str] = &["niruspot", "librespot"];
+
+/// The local engine binary for `spotify_local_engine`: `auto` (default)
+/// prefers NIRUSPOT and falls back to librespot; `niruspot` or `librespot`
+/// use only that one; anything with a `/` is a path.
+pub fn resolve_engine(choice: &str) -> Option<PathBuf> {
+    resolve_engine_in(choice, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+pub(crate) fn resolve_engine_in(choice: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let find = |name: &str| {
+        if name.contains('/') {
+            return paths::which(name);
+        }
+        std::env::split_paths(path).map(|d| d.join(name)).find(|p| {
+            std::fs::metadata(p)
+                .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+        })
+    };
+    match choice.trim() {
+        "" | "auto" => ENGINE_BINARIES.iter().find_map(|n| find(n)),
+        c => find(c),
+    }
 }
 
 fn argv_cache(argv: &[String]) -> Option<String> {
@@ -251,6 +280,27 @@ pub fn oauth_url_from_log(path: &Path, offset: u64) -> String {
     String::new()
 }
 
+/// The last ERROR line of the engine log (NIRUSPOT writes one clear line
+/// before it exits), without the timestamp; empty when there is none.
+pub fn last_error_line(path: &Path) -> String {
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(16 * 1024)));
+    let mut buf = Vec::new();
+    let _ = f.read_to_end(&mut buf);
+    let data = String::from_utf8_lossy(&buf);
+    data.lines()
+        .rev()
+        .find_map(|l| {
+            let (_, rest) = l.split_once(" ERROR ")?;
+            let msg = rest.split_once(": ").map(|(_, m)| m).unwrap_or(rest);
+            Some(msg.trim().chars().take(200).collect())
+        })
+        .unwrap_or_default()
+}
+
 /// A private PATH prefix whose browser openers do nothing: NPLAY opens the
 /// consent page itself, so exactly one tab opens.
 pub fn no_open_dir(runtime: &Path) -> std::io::Result<PathBuf> {
@@ -384,7 +434,7 @@ pub struct EngineOptions {
     pub state_dir: PathBuf,
     /// Lock/pid/no-open directory; `None` = `paths::private_runtime_dir()`.
     pub runtime_dir: Option<PathBuf>,
-    /// librespot binary; `None` = `which librespot`.
+    /// Engine binary; `None` = `resolve_engine(spotify_local_engine)`.
     pub binary: Option<PathBuf>,
     /// Extra environment for the receiver (tests).
     pub env: Vec<(String, String)>,
@@ -469,10 +519,14 @@ impl LocalSpotifyEngine {
     }
 
     pub fn binary(&self) -> Option<PathBuf> {
-        match &self.inner.opts.binary {
-            Some(b) => Some(b.clone()),
-            None => paths::which("librespot"),
-        }
+        self.inner.binary()
+    }
+
+    /// `niruspot`, `librespot` (or the file name of a configured path).
+    pub fn engine_name(&self) -> String {
+        self.binary()
+            .and_then(|b| b.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default()
     }
 
     pub fn available(&self) -> bool {
@@ -731,6 +785,13 @@ impl Inner {
         }
     }
 
+    fn binary(&self) -> Option<PathBuf> {
+        match &self.opts.binary {
+            Some(b) => Some(b.clone()),
+            None => resolve_engine(&self.setting("spotify_local_engine", "auto")),
+        }
+    }
+
     fn credentials_path(&self) -> PathBuf {
         self.system_cache.join("credentials.json")
     }
@@ -898,14 +959,10 @@ impl Inner {
         if !oauth && self.running_locked(st) {
             return Ok(true);
         }
-        let b = match &self.opts.binary {
-            Some(b) => Some(b.clone()),
-            None => paths::which("librespot"),
-        };
-        let Some(b) = b else {
+        let Some(b) = self.binary() else {
             return Err(Error::new(
                 crate::core::ErrorKind::Configuration,
-                "librespot is not installed · install it for local playback, or use an external Spotify Connect device",
+                "No local Spotify engine (niruspot or librespot) is installed · run nirux update or install niruspot, or use an external Spotify Connect device",
             ));
         };
         let _lock = self.flock()?;
@@ -1042,6 +1099,17 @@ impl Inner {
         std::thread::sleep(Duration::from_millis(250));
         if let Some(p) = st.proc.as_mut() {
             if let Ok(Some(rc)) = p.try_wait() {
+                // NIRUSPOT exits 3 when Spotify needs a new authorization
+                // (no or rejected credentials, or no Premium).
+                if rc.code() == Some(3) && !oauth {
+                    warn!(
+                        "local engine needs authorization (exit 3) · log={}",
+                        self.log_path.display()
+                    );
+                    st.proc = None;
+                    self.owned_pid.store(0, Ordering::SeqCst);
+                    return Err(not_authorized());
+                }
                 error!(
                     "librespot exited during startup rc={} · log={}",
                     rc.code()
@@ -1051,9 +1119,14 @@ impl Inner {
                 );
                 st.proc = None;
                 self.owned_pid.store(0, Ordering::SeqCst);
+                let detail = last_error_line(&self.log_path);
                 return Err(Error::new(
                     crate::core::ErrorKind::Playback,
-                    "librespot failed to start · open Spotify → Local playback → Diagnostics",
+                    if detail.is_empty() {
+                        "Local Spotify engine failed to start · open Spotify → Local playback → Diagnostics".to_string()
+                    } else {
+                        format!("Local Spotify engine failed to start · {detail}")
+                    },
                 ));
             }
         }

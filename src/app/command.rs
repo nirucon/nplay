@@ -450,10 +450,11 @@ impl App {
         ];
         let e = &self.spotify.local;
         out.push(format!(
-            "librespot     {}",
+            "local engine {}",
             if e.available() {
                 format!(
-                    "{} · {}",
+                    "{} · {} · {}",
+                    e.engine_name(),
                     if e.running() { "running" } else { "available" },
                     if e.authorized() {
                         "authorized"
@@ -462,14 +463,35 @@ impl App {
                     }
                 )
             } else {
-                "optional / missing".into()
+                "optional / missing (niruspot or librespot)".into()
+            }
+        ));
+        // Whether the reusable login is stored (never its content): with it,
+        // local playback starts after reboots, suspend and updates without
+        // a new authorization.
+        out.push(format!(
+            "spotify login {}",
+            if e.has_credentials() {
+                let p = e.credentials_path();
+                let mode = std::fs::metadata(&p)
+                    .map(|m| {
+                        use std::os::unix::fs::PermissionsExt;
+                        format!("{:o}", m.permissions().mode() & 0o777)
+                    })
+                    .unwrap_or_else(|_| "?".into());
+                format!(
+                    "stored credentials present · mode {mode} · {}",
+                    e.system_cache().display()
+                )
+            } else {
+                "no stored credentials · Spotify → Local playback → AUTHORIZE once".to_string()
             }
         ));
         let stale = e.stale_receivers();
         if !stale.is_empty() {
             let pids: Vec<String> = stale.iter().map(|p| p.to_string()).collect();
             out.push(format!(
-                "librespot    WARNING {} orphaned receiver(s) pid {} · fix: the next NPLAY Spotify start replaces them, or kill {}",
+                "local engine WARNING {} orphaned receiver(s) pid {} · fix: the next NPLAY Spotify start replaces them, or kill {}",
                 stale.len(),
                 pids.join(","),
                 pids.join(" ")
