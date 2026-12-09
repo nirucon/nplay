@@ -19,8 +19,8 @@ MODE=auto
 NIRUSPOT=${NPLAY_NIRUSPOT:-1}
 # The local Spotify engine NPLAY prefers: pinned version and SHA-256 of its
 # x86_64 binary (https://github.com/nirucon/niruspot).
-NIRUSPOT_VERSION=0.1.0
-NIRUSPOT_SHA256=73d58cde68f32c5c007515b73c2165cbee25fa9ed795b6939e8ca5dd257f6f32
+NIRUSPOT_VERSION=0.1.1
+NIRUSPOT_SHA256=e5c5029b317a74273039d792579acff1ff887f9166c730d305a09fbc32b71b83
 [[ ${NPLAY_ASSUME_YES:-${NIRUX_ASSUME_YES:-0}} == 1 ]] && ASSUME_YES=1
 for arg in "$@"; do
  case "$arg" in

@@ -126,7 +126,25 @@ pub const ENGINE_BINARIES: &[&str] = &["niruspot", "librespot"];
 /// prefers NIRUSPOT and falls back to librespot; `niruspot` or `librespot`
 /// use only that one; anything with a `/` is a path.
 pub fn resolve_engine(choice: &str) -> Option<PathBuf> {
-    resolve_engine_in(choice, &std::env::var_os("PATH").unwrap_or_default())
+    resolve_engine_in(choice, &engine_search_path())
+}
+
+/// PATH, then NPLAY's own directory and ~/.local/bin: NPLAY started from a
+/// launcher or a service with a short PATH still finds the NIRUSPOT that
+/// nirux update installs beside it (same generation, same front links).
+pub(crate) fn engine_search_path() -> std::ffi::OsString {
+    let mut dirs: Vec<PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    if let Some(d) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    {
+        dirs.push(d);
+    }
+    if let Some(h) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(h).join(".local/bin"));
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
 }
 
 pub(crate) fn resolve_engine_in(choice: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {

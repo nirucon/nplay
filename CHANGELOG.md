@@ -1,3 +1,12 @@
+# NPLAY 2.1.2: NIRUSPOT found without ~/.local/bin on PATH
+
+- The local Spotify engine is also looked up beside NPLAY itself and in
+  `~/.local/bin` after PATH, so NPLAY started by a launcher, a service or a
+  shell whose PATH lacks `~/.local/bin` still finds the NIRUSPOT that
+  `nirux update` installs with it (seen on Void).
+- `install.sh` installs NIRUSPOT 0.1.1 (its `--version` line now ends in its
+  own version, which NIRUX checks).
+
 # NPLAY 2.1.1: NIRUSPOT, the local Spotify engine
 
 - **NIRUSPOT.** Local Spotify playback now prefers `niruspot`

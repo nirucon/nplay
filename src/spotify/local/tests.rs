@@ -762,3 +762,18 @@ fn last_error_line_takes_the_newest_error() {
     assert_eq!(last_error_line(&log), "new problem · detail");
     assert_eq!(last_error_line(&sb.root.join("missing")), "");
 }
+
+#[test]
+fn engine_search_path_adds_own_dir_and_local_bin() {
+    let p = super::engine_search_path();
+    let dirs: Vec<std::path::PathBuf> = std::env::split_paths(&p).collect();
+    let exe_dir = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    assert!(dirs.contains(&exe_dir));
+    if let Some(h) = std::env::var_os("HOME") {
+        assert!(dirs.contains(&std::path::PathBuf::from(h).join(".local/bin")));
+    }
+}
