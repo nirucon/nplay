@@ -33,6 +33,7 @@ const USAGE: &str =
     "usage: nplay [-h] [--version] [--doctor] [--scan] [--list-themes] [--check-theme FILE]
              [--stats-set-token] [--stats-sync-now] [--serve] [--service-socket PATH]
              [--idle-exit SECONDS]
+             [--share-spotify-login [--force] HOST ...] [--unshare-spotify-login HOST ...]
              [query ...]";
 
 const HELP: &str = "
@@ -51,7 +52,13 @@ options:
   --serve               Run the headless local control service
   --service-socket PATH
                         Control socket path (default: XDG runtime directory)
-  --idle-exit SECONDS   Exit after this many seconds without clients (service mode)";
+  --idle-exit SECONDS   Exit after this many seconds without clients (service mode)
+  --share-spotify-login HOST ...
+                        Copy this machine's Spotify login (local playback) to
+                        your own machines over SSH, checked there before it is
+                        kept; an existing login there is kept unless --force
+  --unshare-spotify-login HOST ...
+                        Remove the Spotify login from those machines";
 
 #[derive(Default)]
 struct Args {
@@ -66,6 +73,9 @@ struct Args {
     serve: bool,
     service_socket: Option<String>,
     idle_exit: u64,
+    share_login: bool,
+    unshare_login: bool,
+    force: bool,
 }
 
 fn usage_error(msg: &str) -> ! {
@@ -110,6 +120,9 @@ fn parse_args(raw: Vec<String>) -> Args {
             "--stats-set-token" => a.stats_set_token = true,
             "--stats-sync-now" => a.stats_sync_now = true,
             "--serve" => a.serve = true,
+            "--share-spotify-login" => a.share_login = true,
+            "--unshare-spotify-login" => a.unshare_login = true,
+            "--force" => a.force = true,
             "--service-socket" => a.service_socket = Some(value("--service-socket")),
             "--idle-exit" => {
                 let v = value("--idle-exit");
@@ -163,6 +176,21 @@ fn main() {
         std::process::exit(service::run_service(
             args.service_socket.map(std::path::PathBuf::from),
             args.idle_exit,
+        ));
+    }
+    if args.share_login || args.unshare_login {
+        if args.share_login && args.unshare_login {
+            usage_error("--share-spotify-login and --unshare-spotify-login exclude each other");
+        }
+        let creds = paths::data()
+            .join("spotify-local")
+            .join("system-cache")
+            .join("credentials.json");
+        std::process::exit(spotify::share::run(
+            &creds,
+            &args.query,
+            args.force,
+            args.unshare_login,
         ));
     }
     if args.version {

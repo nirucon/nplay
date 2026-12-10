@@ -453,14 +453,21 @@ impl App {
             "local engine {}",
             if e.available() {
                 format!(
-                    "{} · {} · {}",
+                    "{} · {} · {} · device \"{}\"",
                     e.engine_name(),
-                    if e.running() { "running" } else { "available" },
+                    if e.asleep() {
+                        "asleep after a long pause (wakes on play)"
+                    } else if e.running() {
+                        "running"
+                    } else {
+                        "available"
+                    },
                     if e.authorized() {
                         "authorized"
                     } else {
                         "not authorized · Spotify → Local playback → AUTHORIZE"
-                    }
+                    },
+                    self.spotify.local_name()
                 )
             } else {
                 "optional / missing (niruspot or librespot)".into()
@@ -485,6 +492,32 @@ impl App {
                 )
             } else {
                 "no stored credentials · Spotify → Local playback → AUTHORIZE once".to_string()
+            }
+        ));
+        let tuning = crate::spotify::local::engine_tuning(
+            &|k, d| self.cfg.get(k, d),
+            e.engine_name().starts_with("niruspot"),
+        );
+        let flag = |f: &str| {
+            tuning
+                .iter()
+                .position(|a| a == f)
+                .and_then(|i| tuning.get(i + 1))
+                .cloned()
+        };
+        out.push(format!(
+            "spotify tune normalization {} · sleep {}",
+            match flag("--normalisation-gain-type") {
+                Some(m) => format!(
+                    "{m} · pregain {} dB",
+                    flag("--normalisation-pregain").unwrap_or_default()
+                ),
+                None => "off".into(),
+            },
+            match flag("--idle-sleep").and_then(|s| s.parse::<u64>().ok()) {
+                Some(0) => "never".to_string(),
+                Some(s) => format!("after {} min paused", s / 60),
+                None => "n/a (librespot)".to_string(),
             }
         ));
         let stale = e.stale_receivers();

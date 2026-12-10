@@ -1462,7 +1462,11 @@ impl App {
                 "",
                 format!("{} kbps", c.get("spotify_local_bitrate", "320")),
             ),
-            Row::entry("DEVICE NAME", "", c.get("spotify_local_name", "NPLAY")),
+            Row::entry(
+                "DEVICE NAME",
+                "",
+                crate::spotify::local_device_name(&|k, d| c.get(k, d)),
+            ),
             Row::entry("PLAYBACK MODE", "", c.get("spotify_playback", "local")),
             Row::entry("CACHE", "", e.system_cache().display().to_string()),
             Row::entry("ENGINE LOG", "", e.log_path().display().to_string()),

@@ -45,6 +45,7 @@
 
 pub mod browser;
 pub mod local;
+pub mod share;
 mod sha1;
 
 pub use browser::{browser_commands, open_authorization_url};
@@ -74,6 +75,46 @@ const REGISTRATION_PREFIX: &str = "NPLAY local Spotify device did not register i
 const MAX_BODY: u64 = 16 * 1024 * 1024;
 
 /// `LocalSpotifyNotAuthorized`: no reusable librespot credentials cached.
+/// This machine's short host name (`othala`), empty when unknown.
+pub fn short_hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .map(|h| h.trim().split('.').next().unwrap_or("").to_string())
+        .unwrap_or_default()
+}
+
+/// The Spotify Connect name of this machine's local receiver:
+/// `spotify_local_name` (default `NPLAY`) plus the host name, so every
+/// machine is its own device (a handoff moves playback between them, and
+/// two receivers never share one device id). `spotify_local_name_host =
+/// false` uses the name alone.
+pub fn local_device_name(get: &dyn Fn(&str, &str) -> String) -> String {
+    local_device_name_on(get, &short_hostname())
+}
+
+pub fn local_device_name_on(get: &dyn Fn(&str, &str) -> String, host: &str) -> String {
+    let name = get("spotify_local_name", "NPLAY").trim().to_string();
+    let name = if name.is_empty() {
+        "NPLAY".to_string()
+    } else {
+        name
+    };
+    let with_host = !matches!(
+        get("spotify_local_name_host", "true")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "false" | "0" | "no" | "off"
+    );
+    let host = host.trim();
+    if !with_host || host.is_empty() || name.to_lowercase().ends_with(&host.to_lowercase()) {
+        name
+    } else {
+        format!("{name} {host}")
+    }
+}
+
 pub fn not_authorized() -> Error {
     Error::new(ErrorKind::Authentication, NOT_AUTHORIZED_MESSAGE)
 }
@@ -426,13 +467,9 @@ impl Spotify {
         }
     }
 
-    fn local_name(&self) -> String {
-        let n = self.cfg.get("spotify_local_name", "NPLAY");
-        if n.is_empty() {
-            "NPLAY".into()
-        } else {
-            n
-        }
+    pub fn local_name(&self) -> String {
+        let cfg = self.cfg.clone();
+        local_device_name(&move |k, d| cfg.get(k, d))
     }
 
     pub fn client_id(&self) -> String {
@@ -1164,6 +1201,55 @@ impl Spotify {
         let mut p = vec![("state", mode.to_string())];
         p.extend(dev(device_id));
         self.put("/me/player/repeat", &p, None)
+    }
+
+    /// Handoff: move the live Spotify session to `device_id` with Spotify
+    /// Connect, mid-track and without restarting it, when Spotify is on
+    /// `track_id` right now (on another device). `Ok(true)` once Spotify
+    /// reports the track on `device_id`; `Ok(false)` when Spotify plays
+    /// something else or nothing, or the move is not confirmed within
+    /// `timeout` seconds: the caller then starts the track itself.
+    pub fn handoff_transfer(
+        &self,
+        device_id: &str,
+        track_id: &str,
+        play: bool,
+        timeout: f64,
+    ) -> Result<bool> {
+        if device_id.is_empty() || track_id.is_empty() {
+            return Ok(false);
+        }
+        let on_track = |s: &PlayerState| s.track.as_ref().is_some_and(|t| t.id == track_id);
+        let now = self.state()?;
+        if !on_track(&now) {
+            return Ok(false);
+        }
+        if did(&now.device) == device_id {
+            if play && !now.is_playing {
+                self.resume(Some(device_id))?;
+            }
+            return Ok(true);
+        }
+        self.transfer(device_id, play)?;
+        let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.5));
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            if let Ok(s) = self.state() {
+                if did(&s.device) == device_id && on_track(&s) {
+                    return Ok(true);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+        }
+    }
+
+    /// Whether Spotify's active session still plays on `device_id` (the
+    /// source side of a handoff: false once the target took it over).
+    pub fn playing_on(&self, device_id: &str) -> Result<bool> {
+        let s = self.state()?;
+        Ok(s.is_playing && !device_id.is_empty() && did(&s.device) == device_id)
     }
 
     pub fn transfer(&self, device_id: &str, play: bool) -> Result<Value> {

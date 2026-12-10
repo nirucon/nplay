@@ -464,6 +464,9 @@ pub struct State {
     pub spotify_state: SpotifyState,
     pub spotify_polling: bool,
     pub spotify_pending_track_id: String,
+    /// The next Spotify start comes from a handoff: move the live session
+    /// here with Spotify Connect instead of starting the track again.
+    pub spotify_handoff: bool,
     pub spotify_track_generation: u64,
     pub playback_generation: u64,
     pub playback_request: u64,
@@ -511,6 +514,7 @@ impl State {
             spotify_state: SpotifyState::default(),
             spotify_polling: false,
             spotify_pending_track_id: String::new(),
+            spotify_handoff: false,
             spotify_track_generation: 0,
             playback_generation: 0,
             playback_request: 0,

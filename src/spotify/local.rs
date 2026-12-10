@@ -61,6 +61,58 @@ const NO_OPEN_TOOLS: &[&str] = &[
     "open",
 ];
 
+/// While NIRUSPOT sleeps (after `spotify_local_sleep_after` minutes without
+/// playback it leaves Spotify), this file in the system cache holds its pid.
+pub const ASLEEP_FILE: &str = "niruspot.asleep";
+
+fn truthy(v: &str) -> bool {
+    !matches!(
+        v.trim().to_ascii_lowercase().as_str(),
+        "false" | "0" | "no" | "off"
+    )
+}
+
+/// Receiver flags beyond the basics: volume normalisation (NPLAY's
+/// `normalization` and `normalization_mode`, the same switch as for local
+/// files, plus `spotify_normalization_pregain`) for both engines, and the
+/// sleep after a long pause for NIRUSPOT.
+pub(crate) fn engine_tuning(get: &dyn Fn(&str, &str) -> String, niruspot: bool) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    if truthy(&get("normalization", "true")) {
+        let mode = get("normalization_mode", "auto").trim().to_ascii_lowercase();
+        let mode = match mode.as_str() {
+            "track" | "album" => mode,
+            _ => "auto".to_string(),
+        };
+        let pregain = get("spotify_normalization_pregain", "0")
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|p| p.is_finite())
+            .unwrap_or(0.0)
+            .clamp(-10.0, 10.0);
+        v.extend([
+            "--enable-volume-normalisation".to_string(),
+            "--normalisation-gain-type".to_string(),
+            mode,
+            "--normalisation-pregain".to_string(),
+            format!("{pregain}"),
+        ]);
+    } else if niruspot {
+        // NIRUSPOT normalises by default; librespot does not.
+        v.push("--disable-volume-normalisation".into());
+    }
+    if niruspot {
+        let minutes = get("spotify_local_sleep_after", "10")
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(10)
+            .min(24 * 60);
+        v.extend(["--idle-sleep".to_string(), (minutes * 60).to_string()]);
+    }
+    v
+}
+
 // --- /proc helpers -----------------------------------------------------------
 
 fn my_pid() -> i32 {
@@ -573,6 +625,35 @@ impl LocalSpotifyEngine {
         }
     }
 
+    /// Wake a NIRUSPOT that sleeps after a long pause (it left Spotify and
+    /// its device is gone from the list until then): SIGUSR1 to the
+    /// receiver whose pid the asleep file names. True when it was asleep;
+    /// the device shows up again within about a second.
+    pub fn wake(&self) -> bool {
+        let marker = self.inner.system_cache.join(ASLEEP_FILE);
+        let Ok(s) = std::fs::read_to_string(&marker) else {
+            return false;
+        };
+        let Some(pid) = self.pid() else {
+            return false;
+        };
+        if s.trim().parse::<i32>().ok() != Some(pid) {
+            return false;
+        }
+        info!("waking the sleeping Spotify receiver (pid {pid})");
+        send_sig(pid, libc::SIGUSR1);
+        true
+    }
+
+    /// Whether the receiver sleeps (diagnostics).
+    pub fn asleep(&self) -> bool {
+        let marker = self.inner.system_cache.join(ASLEEP_FILE);
+        match (std::fs::read_to_string(marker), self.pid()) {
+            (Ok(s), Some(pid)) => s.trim().parse::<i32>().ok() == Some(pid),
+            _ => false,
+        }
+    }
+
     /// Non-empty files in the system cache and cache (diagnostics).
     pub fn credential_files(&self) -> Vec<PathBuf> {
         let mut out = Vec::new();
@@ -1007,7 +1088,7 @@ impl Inner {
 
     fn spawn_locked(&self, st: &mut State, b: &Path, oauth: bool) -> Result<bool> {
         let bitrate = self.setting("spotify_local_bitrate", "320");
-        let name = self.setting("spotify_local_name", "NPLAY");
+        let name = super::local_device_name(&|k, d| self.setting(k, d));
         let backend = self.setting("spotify_local_backend", "pulseaudio");
         let vol_raw = self.setting("spotify_local_volume", "70");
         let volume = vol_raw
@@ -1033,6 +1114,10 @@ impl Inner {
             "--quiet".into(),
         ];
         let mut args = args;
+        let niruspot = b
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("niruspot"));
+        args.extend(engine_tuning(&|k, d| self.setting(k, d), niruspot));
         let mut env: Vec<(String, String)> = Vec::new();
         let mut remove_browser = false;
         for (k, v) in [

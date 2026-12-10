@@ -35,12 +35,8 @@ impl App {
 
     fn spotify_local_device(&self, timeout: f64) -> Result<Meta> {
         self.spotify.local.start(false)?;
-        let name = self.cfg.get("spotify_local_name", "NPLAY");
-        let name = if name.is_empty() {
-            "NPLAY".to_string()
-        } else {
-            name
-        };
+        self.spotify.local.wake();
+        let name = self.spotify.local_name();
         let d = self.spotify.wait_for_device(Some(&name), timeout, 0.5)?;
         self.state().spotify_state.device = d.clone();
         Ok(d)
@@ -67,6 +63,9 @@ impl App {
     {
         let local = self.local_mode();
         let mut did = self.spotify_device_id();
+        if local && self.spotify.local.wake() {
+            did.clear();
+        }
         if did.is_empty() {
             let d = if local {
                 self.spotify_rebind(20.0)?
@@ -131,6 +130,10 @@ impl App {
     }
 
     fn pause_or_resume_with_rebind(&self, did: &mut String, resume: bool) -> Result<Value> {
+        // A receiver that slept after a long pause comes back first.
+        if resume && self.local_mode() && self.spotify.local.wake() {
+            did.clear();
+        }
         if did.is_empty() {
             *did = device_id(&self.spotify_rebind(20.0)?);
         }
@@ -148,6 +151,23 @@ impl App {
             }
             r => r,
         }
+    }
+
+    /// The Spotify session moved to another device (a handoff): show it
+    /// paused here without sending anything to Spotify.
+    pub(crate) fn spotify_moved_away(&self) {
+        let pos = self.playback_position();
+        {
+            let mut st = self.state();
+            st.spotify_polling = false;
+            st.spotify_state.is_playing = false;
+            st.spotify_state.progress = Some(pos);
+            st.spotify_state.seen = Some(monotonic());
+            st.resume_position = pos;
+        }
+        self.save_state();
+        self.state_changed(&["PlaybackStatus"]);
+        info!("handoff: the Spotify session moved to another device; paused here");
     }
 
     pub(crate) fn spotify_play_pause(&self, ui: Option<&UiRef>) {
@@ -331,6 +351,7 @@ impl App {
         resume_pos: f64,
         request: u64,
     ) {
+        let handoff = std::mem::take(&mut self.state().spotify_handoff);
         let (stg, snap, previous_resume_candidate) = {
             let mut st = self.state();
             st.spotify_track_generation += 1;
@@ -377,14 +398,25 @@ impl App {
             if local {
                 // Normal playback never opens OAuth: without cached credentials
                 // the engine fails at once with the AUTHORIZE remedy.
-                let name = app.cfg.get("spotify_local_name", "NPLAY");
-                let name = if name.is_empty() {
-                    "NPLAY".to_string()
-                } else {
-                    name
-                };
+                let name = app.spotify.local_name();
+                app.spotify.local.wake();
                 let d = app.spotify.ensure_local_device(Some(&name), 20.0)?;
                 let did = device_id(&d);
+                // A handoff moves the session that plays on the other
+                // machine here with Spotify Connect: no restart, no gap.
+                if handoff {
+                    match app.spotify.handoff_transfer(&did, &tw.id, true, 4.0) {
+                        Ok(true) => {
+                            info!("handoff: Spotify Connect moved playback to \"{name}\"");
+                            app.cfg.set("spotify_device_name", &name);
+                            return Ok(d);
+                        }
+                        Ok(false) => {
+                            info!("handoff: Spotify is not on this track elsewhere; starting it here")
+                        }
+                        Err(e) => warn!("handoff: Connect transfer failed, starting the track here · {e}"),
+                    }
+                }
                 app.spotify.activate_device(&did, 8.0)?;
                 let mut last_error: Option<Error> = None;
                 for delay in [0.0, 0.35, 0.75, 1.25] {

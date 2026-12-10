@@ -975,3 +975,148 @@ fn scopes_are_unchanged() {
     assert!(SCOPES.starts_with("user-read-private user-read-playback-state"));
     assert!(SCOPES.ends_with("playlist-modify-public"));
 }
+
+// --- device name, receiver flags, handoff (2.2.0) ----------------------------
+
+#[test]
+fn every_machine_is_its_own_device() {
+    let get = |pairs: &'static [(&'static str, &'static str)]| {
+        move |k: &str, d: &str| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+                .unwrap_or_else(|| d.to_string())
+        }
+    };
+    assert_eq!(local_device_name_on(&get(&[]), "othala"), "NPLAY othala");
+    assert_eq!(
+        local_device_name_on(&get(&[("spotify_local_name", "")]), "void3"),
+        "NPLAY void3"
+    );
+    assert_eq!(
+        local_device_name_on(&get(&[("spotify_local_name", "Kitchen")]), "void3"),
+        "Kitchen void3"
+    );
+    // Already named after the host, or the host suffix turned off.
+    assert_eq!(
+        local_device_name_on(&get(&[("spotify_local_name", "NPLAY othala")]), "othala"),
+        "NPLAY othala"
+    );
+    assert_eq!(
+        local_device_name_on(&get(&[("spotify_local_name_host", "false")]), "othala"),
+        "NPLAY"
+    );
+    assert_eq!(local_device_name_on(&get(&[]), ""), "NPLAY");
+}
+
+#[test]
+fn receiver_flags_follow_the_normalization_settings() {
+    use crate::spotify::local::engine_tuning;
+    let none = |_: &str, d: &str| d.to_string();
+    assert_eq!(
+        engine_tuning(&none, true),
+        vec![
+            "--enable-volume-normalisation",
+            "--normalisation-gain-type",
+            "auto",
+            "--normalisation-pregain",
+            "0",
+            "--idle-sleep",
+            "600"
+        ]
+    );
+    // librespot gets the normalisation flags it knows, never --idle-sleep.
+    assert_eq!(
+        engine_tuning(&none, false),
+        vec![
+            "--enable-volume-normalisation",
+            "--normalisation-gain-type",
+            "auto",
+            "--normalisation-pregain",
+            "0"
+        ]
+    );
+    let off = |k: &str, d: &str| match k {
+        "normalization" => "false".into(),
+        "spotify_local_sleep_after" => "0".into(),
+        _ => d.to_string(),
+    };
+    assert_eq!(
+        engine_tuning(&off, true),
+        vec!["--disable-volume-normalisation", "--idle-sleep", "0"]
+    );
+    assert!(engine_tuning(&off, false).is_empty());
+    let odd = |k: &str, d: &str| match k {
+        "normalization_mode" => "album".into(),
+        "spotify_normalization_pregain" => "-25".into(),
+        "spotify_local_sleep_after" => "nonsense".into(),
+        _ => d.to_string(),
+    };
+    let v = engine_tuning(&odd, true);
+    assert_eq!(v[2], "album");
+    assert_eq!(v[4], "-10");
+    assert_eq!(v[6], "600");
+}
+
+fn player_json(device: &str, track: &str, playing: bool) -> Value {
+    json!({"is_playing": playing, "progress_ms": 61000,
+        "device": {"id": device, "name": device, "is_active": true},
+        "item": {"id": track, "name": "Song", "duration_ms": 200000, "artists": [], "album": {}},
+        "shuffle_state": false, "repeat_state": "off"})
+}
+
+/// A handoff moves the live session with one transfer (no play, no seek)
+/// and waits until Spotify reports it on the target device.
+#[test]
+fn handoff_moves_the_session_with_spotify_connect() {
+    let on = Arc::new(Mutex::new("src-dev".to_string()));
+    let o2 = on.clone();
+    let fake = fake_server(Arc::new(move |r: &Req| match (r.method.as_str(), r.path()) {
+        ("GET", "/v1/me/player") => ok(player_json(&o2.lock().unwrap(), "t1", true)),
+        ("PUT", "/v1/me/player") => {
+            let ids = r.json()["device_ids"].clone();
+            *o2.lock().unwrap() = ids[0].as_str().unwrap_or("").to_string();
+            (204, "text/plain".into(), String::new())
+        }
+        _ => (404, "text/plain".into(), String::new()),
+    }));
+    let root = temp_root("handoff");
+    let (sp, _) = client(&fake, &root);
+    assert!(sp.handoff_transfer("dst-dev", "t1", true, 2.0).unwrap());
+    let reqs = fake.reqs.lock().unwrap().clone();
+    let puts: Vec<_> = reqs.iter().filter(|r| r.method == "PUT").collect();
+    assert_eq!(puts.len(), 1, "exactly one transfer");
+    assert_eq!(puts[0].path(), "/v1/me/player");
+    assert_eq!(puts[0].json()["device_ids"], json!(["dst-dev"]));
+    assert_eq!(puts[0].json()["play"], json!(true));
+    assert!(!reqs.iter().any(|r| r.path().ends_with("/play") || r.path().ends_with("/seek")));
+    // The source sees the session gone and sends no pause.
+    assert!(!sp.playing_on("src-dev").unwrap());
+    assert!(sp.playing_on("dst-dev").unwrap());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Spotify on another track (or nothing): no transfer, the caller falls
+/// back to starting the track itself.
+#[test]
+fn handoff_falls_back_when_spotify_is_elsewhere() {
+    let fake = fake_server(Arc::new(|r: &Req| match (r.method.as_str(), r.path()) {
+        ("GET", "/v1/me/player") => ok(player_json("src-dev", "other", true)),
+        _ => (204, "text/plain".into(), String::new()),
+    }));
+    let root = temp_root("handoff-fb");
+    let (sp, _) = client(&fake, &root);
+    assert!(!sp.handoff_transfer("dst-dev", "t1", true, 1.0).unwrap());
+    assert!(!fake.reqs.lock().unwrap().iter().any(|r| r.method == "PUT"));
+    // Transfer accepted but never confirmed: false after the timeout.
+    let fake = fake_server(Arc::new(|r: &Req| match (r.method.as_str(), r.path()) {
+        ("GET", "/v1/me/player") => ok(player_json("src-dev", "t1", true)),
+        _ => (204, "text/plain".into(), String::new()),
+    }));
+    let (sp, _) = client(&fake, &root);
+    let t = Instant::now();
+    assert!(!sp.handoff_transfer("dst-dev", "t1", true, 1.0).unwrap());
+    assert!(t.elapsed() >= Duration::from_millis(900));
+    let _ = std::fs::remove_dir_all(&root);
+}

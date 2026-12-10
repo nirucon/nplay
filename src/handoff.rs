@@ -16,6 +16,15 @@
 //!
 //! On the source, `handoff.done` with `pause` pauses playback (the default;
 //! `--keep` leaves it playing). Nothing is stopped or closed.
+//!
+//! Spotify moves with Spotify Connect: the target wakes its own receiver
+//! (NIRUSPOT, a device per machine: `NPLAY othala`) and transfers the live
+//! session to it, mid-track and without a restart. Only when Spotify is not
+//! on the handed-over track (or the transfer is not confirmed within 4 s)
+//! does the target start the track at the handed-over second, as for other
+//! sources. The source then sends no pause of its own once the session has
+//! left its device (a pause there would stop the music on the target); it
+//! waits up to 10 s for that and pauses only when the session stayed.
 
 use crate::app::{App, UiRef};
 use crate::model::Track;
@@ -180,6 +189,9 @@ pub fn restore(app: &App, r: &Restore, ui: Option<&UiRef>) -> Result<(), String>
     app.state_changed(&["Metadata", "PlaybackStatus", "Volume"]);
     match (track, playing) {
         (Some(t), true) => {
+            if t.source == "spotify" {
+                app.state().spotify_handoff = true;
+            }
             app.play_with(t, ui, true, position, false);
             Ok(())
         }
@@ -190,11 +202,45 @@ pub fn restore(app: &App, r: &Restore, ui: Option<&UiRef>) -> Result<(), String>
     }
 }
 
+/// How long the source waits for Spotify Connect to move the session to
+/// the target before it pauses by itself.
+const SPOTIFY_MOVE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The source side of the end of a handoff: pause unless kept.
 pub fn done(app: &App, d: &Done, ui: Option<&UiRef>) {
-    if d.pause && app.playback_playing() {
-        app.play_pause(ui);
+    if !d.pause || !app.playback_playing() {
+        return;
     }
+    if !app.state().is_spotify() {
+        app.play_pause(ui);
+        return;
+    }
+    // Spotify: the target moves the session with Connect (or starts the
+    // track on its own device, which also takes the session). A pause sent
+    // after that would stop the music on the target, so wait until the
+    // session has left this device and only note it here.
+    let did = app.spotify_device_id();
+    let app = app.arc();
+    let ui = ui.cloned();
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + SPOTIFY_MOVE_WAIT;
+        loop {
+            match app.spotify.playing_on(&did) {
+                Ok(false) => {
+                    app.spotify_moved_away();
+                    return;
+                }
+                Ok(true) | Err(_) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                _ => break,
+            }
+        }
+        // The target did not take it over: pause here as for other sources.
+        if app.playback_playing() {
+            app.play_pause(ui.as_ref());
+        }
+    });
 }
 
 /// The terminal player's contract socket.
