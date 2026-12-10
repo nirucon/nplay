@@ -1,3 +1,35 @@
+# NPLAY 2.2.0: Spotify on every machine
+
+- **Spotify handoff with Spotify Connect.** `nirux handoff HOST` now moves
+  Spotify playback by transferring the live Spotify session to the target's
+  own local receiver: mid-track, no restart, no seek. If Spotify is not on
+  that track, or the transfer is not confirmed within 4 s, the target starts
+  the track at the handed-over second as before. The source no longer sends
+  a pause for Spotify once the session has left it (a pause there would have
+  stopped the music on the target); it pauses only if the target did not take
+  over within 10 s.
+- **A device per machine.** The local receiver is named after the machine
+  (`NPLAY othala`; `spotify_local_name_host = false` keeps the bare name), so
+  two machines never share one Spotify Connect device id and can hand
+  playback to each other.
+- **One login for all your machines.** `nplay --share-spotify-login HOST...`
+  copies the local playback login to your own machines over SSH (stdin only,
+  0600, checked with `niruspot --check-login` under the target's own device
+  id before it is kept, refused logins deleted again, an existing login kept
+  unless `--force`); `--unshare-spotify-login HOST...` removes it. See
+  CONFIGURATION.md for how to invalidate every copy (Sign out everywhere).
+- **Volume normalization for Spotify.** The `normalization` switch and
+  `normalization_mode` (auto, track, album) now also apply to local Spotify
+  playback; `spotify_normalization_pregain` (default 0 dB) adds to Spotify's
+  gain. Peak-capped, so loud masters never clip.
+- **NIRUSPOT sleeps when nothing plays.** After `spotify_local_sleep_after`
+  minutes without playback (default 10, 0 = never) NIRUSPOT 0.2 leaves
+  Spotify and uses no network and no wakeups; NPLAY wakes it when you press
+  play. The audio output is closed while paused.
+- `nplay --doctor`: the local engine line names the device and says when the
+  receiver sleeps; a `spotify tune` line shows normalization and sleep.
+- `install.sh` installs NIRUSPOT 0.2.0.
+
 # NPLAY 2.1.2: NIRUSPOT found without ~/.local/bin on PATH
 
 - The local Spotify engine is also looked up beside NPLAY itself and in

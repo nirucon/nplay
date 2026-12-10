@@ -76,8 +76,7 @@ pub fn valid_host(h: &str) -> bool {
     !h.is_empty()
         && !h.starts_with('-')
         && h.len() <= 253
-        && h
-            .chars()
+        && h.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@' | ':'))
 }
 
@@ -158,7 +157,11 @@ fn ssh(ssh_bin: &str, host: &str, script: &str, input: &[u8], unshare: bool) -> 
         let _ = stdin.write_all(input);
     }
     match child.wait_with_output() {
-        Ok(o) => outcome(o.status.code(), &String::from_utf8_lossy(&o.stderr), unshare),
+        Ok(o) => outcome(
+            o.status.code(),
+            &String::from_utf8_lossy(&o.stderr),
+            unshare,
+        ),
         Err(e) => Outcome::Failed(e.to_string()),
     }
 }
@@ -228,7 +231,13 @@ mod tests {
 
     #[test]
     fn hosts_are_plain_names() {
-        for h in ["othala", "void3", "niru@void3", "100.104.40.84", "a.tail.ts.net"] {
+        for h in [
+            "othala",
+            "void3",
+            "niru@void3",
+            "100.104.40.84",
+            "a.tail.ts.net",
+        ] {
             assert!(valid_host(h), "{h}");
         }
         for h in ["", "-oProxyCommand=x", "a b", "a;b", "a'b", "$(x)", "a`b`"] {
@@ -307,11 +316,18 @@ mod tests {
         assert_eq!(run_with(&ssh, &local, &hosts, false, false), 1);
         assert!(!target.exists(), "a refused login must not stay");
         let s = target.parent().unwrap();
-        assert_eq!(std::fs::read_dir(s).unwrap().count(), 0, "check folder left");
+        assert_eq!(
+            std::fs::read_dir(s).unwrap().count(),
+            0,
+            "check folder left"
+        );
 
         std::fs::write(&local, "{\"auth_data\":\"good\"}").unwrap();
         assert_eq!(run_with(&ssh, &local, &hosts, false, false), 0);
-        assert_eq!(std::fs::read(&target).unwrap(), std::fs::read(&local).unwrap());
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            std::fs::read(&local).unwrap()
+        );
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&target), 0o600);
         assert_eq!(mode(target.parent().unwrap()), 0o700);
@@ -319,7 +335,9 @@ mod tests {
         // An existing login is kept without --force, replaced with it.
         std::fs::write(&local, "{\"auth_data\":\"good2\"}").unwrap();
         assert_eq!(run_with(&ssh, &local, &hosts, false, false), 1);
-        assert!(std::fs::read_to_string(&target).unwrap().contains("\"good\""));
+        assert!(std::fs::read_to_string(&target)
+            .unwrap()
+            .contains("\"good\""));
         assert_eq!(run_with(&ssh, &local, &hosts, true, false), 0);
         assert!(std::fs::read_to_string(&target).unwrap().contains("good2"));
         assert!(s.join("credentials.json.before-share").exists());

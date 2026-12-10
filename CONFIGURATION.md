@@ -82,10 +82,36 @@ spotify_client_id =
 spotify_playback = local
 spotify_local_engine = auto
 spotify_local_name = NPLAY
+spotify_local_name_host = true
 spotify_local_backend = pulseaudio
 spotify_local_bitrate = 320
 spotify_local_volume = 70
+spotify_local_sleep_after = 10
+spotify_normalization_pregain = 0
 ```
+
+`spotify_local_name` is the Spotify Connect name of the local receiver. With
+`spotify_local_name_host = true` (default, since 2.2.0) the machine's host
+name is added (`NPLAY othala`), so every machine is its own device: two
+machines never share one device id, a handoff can move playback between
+them, and the Spotify app lists them apart. `false` uses the name alone.
+
+Spotify volume normalization follows the same `normalization` switch as
+local files (default on): `normalization_mode = auto` uses album gain while
+an album plays in order and track gain for playlists, shuffle and radio;
+`track` and `album` force one. `spotify_normalization_pregain` (-10 to 10 dB,
+default 0) adds to Spotify's gain. NIRUSPOT caps each track's gain by its
+peak, so a loud master is never pushed into clipping. librespot gets the same
+flags.
+
+`spotify_local_sleep_after` (minutes, default 10, `0` = never) lets NIRUSPOT
+sleep after that long without playback: it leaves Spotify and closes its
+connection, so it uses no network and no wakeups. NPLAY wakes it when you
+press play (about a second to reconnect, then playback goes on where it
+was). While it sleeps the device is not in other Spotify apps' device lists;
+use `0` if you want to start playback on it from a phone at any time.
+NIRUSPOT also closes the audio output while paused, so the sound card can
+suspend.
 
 `spotify_playback` accepts:
 
@@ -104,6 +130,50 @@ Local engine authorization is a one-time step under normal operation: the engine
 
 Since 1.8.1 NPLAY checks for the engine's cached `credentials.json` before starting the local receiver. Without it, local playback fails immediately with "Local Spotify playback is not authorized yet · choose Spotify → Local playback → AUTHORIZE" (in NIRUAMP: Settings → Sources → Spotify → AUTHORIZE LOCAL). REAUTHORIZE keeps the previous credentials if the new authorization fails. The receiver is shared between a terminal NPLAY and the NPLAY service and always stops with the NPLAY process that started it; see ARCHITECTURE.md, "Local receiver lifecycle and ownership".
 
+
+## One Spotify login for all your machines (2.2.0)
+
+Authorize local playback on one machine, then copy that login to your other
+machines instead of authorizing on each:
+
+```sh
+nplay --share-spotify-login void3 niruxwork     # over SSH, as you
+nplay --share-spotify-login --force void3       # replace void3's own login
+nplay --unshare-spotify-login void3             # remove it there again
+```
+
+The login (`system-cache/credentials.json`) is as sensitive as your Spotify
+password, so NPLAY treats it that way: it is only copied when you run the
+command, only to the hosts you name, and only inside SSH (BatchMode, no agent
+or port forwarding), on standard input, never in process arguments, logs or a
+temporary file here. On the target it is written with mode 0600 into a
+private folder and kept only after NIRUSPOT signed in with it under that
+machine's own device id (`niruspot --check-login`); if Spotify refuses it
+there, it is deleted again and NPLAY says so. A machine that already has its
+own login keeps it unless you add `--force` (the old one stays beside it as
+`credentials.json.before-share`). NIRUSPOT must be installed on the target
+(`nirux update` installs it with NPLAY). `nirux sync` and NIRUX snapshots
+never copy it; a NIRUX backup of the whole home folder holds it only inside
+its age-encrypted copy.
+
+To invalidate every copy at once, also on a machine you cannot reach: on
+Spotify's account page choose **Sign out everywhere** (and change your
+password if a machine was lost or stolen); then AUTHORIZE again on one
+machine and share anew.
+
+## Spotify and session handoff (2.2.0)
+
+`nirux handoff HOST` moves Spotify playback with Spotify Connect: the target
+wakes its own local receiver and transfers the live Spotify session to it,
+mid-track, without starting the track again, so there is no gap beyond
+Spotify's own switch. The source then shows the track paused and sends no
+pause of its own (that would stop the music on the target). When Spotify is
+not on the handed-over track, or the target's device does not show up or the
+transfer is not confirmed within 4 seconds, the target starts the track at
+the handed-over second instead, as for local files; if the target does not
+take over within 10 seconds, the source pauses as before. Both machines need
+Spotify set up in NPLAY (Web API) and local playback authorized
+(`--share-spotify-login` helps).
 
 ## Large local libraries (1.1.3)
 

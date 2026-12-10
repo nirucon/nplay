@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "nplay"
-version = "2.1.2"
+version = "2.2.0"
 dependencies = [
  "base64",
  "crossterm",

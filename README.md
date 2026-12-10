@@ -50,7 +50,12 @@ through NPLAY's local control service (`nplay --serve`).
   other tools use it.
 - **Session handoff:** with NIRUX, `nirux handoff HOST` brings what plays
   over to the machine you sit at, at the same second, with the queue and the
-  volume; the source pauses (`--keep` leaves it playing).
+  volume; the source pauses (`--keep` leaves it playing). Spotify moves with
+  Spotify Connect to the target's own local receiver, mid-track and without
+  a restart.
+- **Spotify on all your machines:** every machine's local receiver is its own
+  Spotify Connect device (`NPLAY othala`); `nplay --share-spotify-login HOST`
+  copies the login to your other machines over SSH so you authorize once.
 - **Privacy:** credentials never appear in process arguments or logs; logs are
   redacted, `0600`, and the state directory is `0700`.
 
@@ -123,6 +128,8 @@ nplay --check-theme FILE  # validate a custom TOML theme
 nplay --serve             # headless local control service (NIRUAMP and tools)
 nplay --stats-set-token   # store the statistics sync token
 nplay --stats-sync-now    # run a statistics sync now
+nplay --share-spotify-login HOST...    # authorize Spotify once, use it on HOST too
+nplay --unshare-spotify-login HOST...  # remove that login from HOST again
 nplay --version
 ```
 

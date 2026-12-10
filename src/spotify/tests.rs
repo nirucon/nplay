@@ -1062,7 +1062,7 @@ fn receiver_flags_follow_the_normalization_settings() {
 fn player_json(device: &str, track: &str, playing: bool) -> Value {
     json!({"is_playing": playing, "progress_ms": 61000,
         "device": {"id": device, "name": device, "is_active": true},
-        "item": {"id": track, "name": "Song", "duration_ms": 200000, "artists": [], "album": {}},
+        "item": {"type": "track", "id": track, "name": "Song", "duration_ms": 200000, "artists": [], "album": {}},
         "shuffle_state": false, "repeat_state": "off"})
 }
 
@@ -1072,14 +1072,16 @@ fn player_json(device: &str, track: &str, playing: bool) -> Value {
 fn handoff_moves_the_session_with_spotify_connect() {
     let on = Arc::new(Mutex::new("src-dev".to_string()));
     let o2 = on.clone();
-    let fake = fake_server(Arc::new(move |r: &Req| match (r.method.as_str(), r.path()) {
-        ("GET", "/v1/me/player") => ok(player_json(&o2.lock().unwrap(), "t1", true)),
-        ("PUT", "/v1/me/player") => {
-            let ids = r.json()["device_ids"].clone();
-            *o2.lock().unwrap() = ids[0].as_str().unwrap_or("").to_string();
-            (204, "text/plain".into(), String::new())
+    let fake = fake_server(Arc::new(move |r: &Req| {
+        match (r.method.as_str(), r.path()) {
+            ("GET", "/v1/me/player") => ok(player_json(&o2.lock().unwrap(), "t1", true)),
+            ("PUT", "/v1/me/player") => {
+                let ids = r.json()["device_ids"].clone();
+                *o2.lock().unwrap() = ids[0].as_str().unwrap_or("").to_string();
+                (204, "text/plain".into(), String::new())
+            }
+            _ => (404, "text/plain".into(), String::new()),
         }
-        _ => (404, "text/plain".into(), String::new()),
     }));
     let root = temp_root("handoff");
     let (sp, _) = client(&fake, &root);
@@ -1090,7 +1092,9 @@ fn handoff_moves_the_session_with_spotify_connect() {
     assert_eq!(puts[0].path(), "/v1/me/player");
     assert_eq!(puts[0].json()["device_ids"], json!(["dst-dev"]));
     assert_eq!(puts[0].json()["play"], json!(true));
-    assert!(!reqs.iter().any(|r| r.path().ends_with("/play") || r.path().ends_with("/seek")));
+    assert!(!reqs
+        .iter()
+        .any(|r| r.path().ends_with("/play") || r.path().ends_with("/seek")));
     // The source sees the session gone and sends no pause.
     assert!(!sp.playing_on("src-dev").unwrap());
     assert!(sp.playing_on("dst-dev").unwrap());

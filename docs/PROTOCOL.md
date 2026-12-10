@@ -168,8 +168,8 @@ service.
 | `service.info` | `{}` | Backend version, protocol version/minor, pid, uptime, `visualization` status |
 | `service.shutdown` | `{}` | Graceful stop; intended for an owned service |
 | `handoff.dump` | `{}` | 2.1: the NIRULINK app-contract state (`{"v":1,"app":"nplay","windows":[{"wid":0,"state":{…}}],"paths":[{"path":"~/…"}]}`): current track, position, playing, volume, queue, context, shuffle, repeat; tracks without stream or cover URLs, local paths `~`-relative |
-| `handoff.restore` | the contract request: `state`, optional `source`, `files` | 2.1: puts a dumped state in place and plays on at its second (or stays ready to resume when it was paused); an error when the current track's file is not on this machine |
-| `handoff.done` | `pause` | 2.1: the end of a handoff on the source; `pause: true` pauses playback |
+| `handoff.restore` | the contract request: `state`, optional `source`, `files` | 2.1: puts a dumped state in place and plays on at its second (or stays ready to resume when it was paused); an error when the current track's file is not on this machine. 2.2: a playing Spotify track moves here with Spotify Connect (transfer to this machine's local receiver) when Spotify is on that track, else it starts at its second |
+| `handoff.done` | `pause` | 2.1: the end of a handoff on the source; `pause: true` pauses playback. 2.2: for Spotify the source waits up to 10 s for the target to take the session over with Spotify Connect and then only shows it paused (no pause request); it pauses only if the session stayed |
 
 ### Browse sections
 

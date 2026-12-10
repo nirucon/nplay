@@ -45,8 +45,8 @@
 
 pub mod browser;
 pub mod local;
-pub mod share;
 mod sha1;
+pub mod share;
 
 pub use browser::{browser_commands, open_authorization_url};
 pub use local::{find_receivers, terminate_pid, EngineOptions, LocalSpotifyEngine};

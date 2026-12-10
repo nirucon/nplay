@@ -79,7 +79,9 @@ fn truthy(v: &str) -> bool {
 pub(crate) fn engine_tuning(get: &dyn Fn(&str, &str) -> String, niruspot: bool) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     if truthy(&get("normalization", "true")) {
-        let mode = get("normalization_mode", "auto").trim().to_ascii_lowercase();
+        let mode = get("normalization_mode", "auto")
+            .trim()
+            .to_ascii_lowercase();
         let mode = match mode.as_str() {
             "track" | "album" => mode,
             _ => "auto".to_string(),
@@ -630,6 +632,9 @@ impl LocalSpotifyEngine {
     /// receiver whose pid the asleep file names. True when it was asleep;
     /// the device shows up again within about a second.
     pub fn wake(&self) -> bool {
+        if !self.engine_name().starts_with("niruspot") {
+            return false;
+        }
         let marker = self.inner.system_cache.join(ASLEEP_FILE);
         let Ok(s) = std::fs::read_to_string(&marker) else {
             return false;

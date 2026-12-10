@@ -412,9 +412,13 @@ impl App {
                             return Ok(d);
                         }
                         Ok(false) => {
-                            info!("handoff: Spotify is not on this track elsewhere; starting it here")
+                            info!(
+                                "handoff: Spotify is not on this track elsewhere; starting it here"
+                            )
                         }
-                        Err(e) => warn!("handoff: Connect transfer failed, starting the track here · {e}"),
+                        Err(e) => {
+                            warn!("handoff: Connect transfer failed, starting the track here · {e}")
+                        }
                     }
                 }
                 app.spotify.activate_device(&did, 8.0)?;

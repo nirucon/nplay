@@ -352,11 +352,17 @@ fn spawn_arguments_and_settings() {
     let argv: Vec<String> = serde_json::from_value(sb.starts()[0]["argv"].clone()).unwrap();
     let cache = sb.cache.to_string_lossy().into_owned();
     let sys = sb.system_cache.to_string_lossy().into_owned();
+    // Every machine is its own device: NPLAY plus the host name. Volume
+    // normalisation follows NPLAY's normalization setting (on, auto).
+    let name = crate::spotify::local_device_name(&|_, d| d.to_string());
+    let tuning = super::engine_tuning(&|_, d| d.to_string(), false);
+    let n = argv.len() - tuning.len();
+    assert_eq!(&argv[n..], &tuning[..]);
     assert_eq!(
-        argv,
+        argv[..n],
         [
             "--name",
-            "NPLAY",
+            &name,
             "--device-type",
             "computer",
             "--bitrate",
@@ -393,7 +399,11 @@ fn spawn_arguments_and_settings() {
         &argv[..6],
         [
             "--name",
-            "Den",
+            &crate::spotify::local_device_name(&|k, d| if k == "spotify_local_name" {
+                "Den".into()
+            } else {
+                d.into()
+            }),
             "--device-type",
             "computer",
             "--bitrate",
@@ -723,6 +733,41 @@ fn niruspot_engine_lifecycle_and_name() {
     ));
     e.close();
     assert!(wait_for(|| !alive(pid), 5.0));
+}
+
+#[test]
+fn a_sleeping_niruspot_is_woken_with_sigusr1() {
+    let sb = Sandbox::new();
+    sb.authorize();
+    std::os::unix::fs::symlink(FAKE, sb.bin.join("niruspot")).unwrap();
+    let mut o = sb.options(&[("FAKE_NIRUSPOT_ASLEEP", "1")]);
+    o.binary = Some(sb.bin.join("niruspot"));
+    let e = LocalSpotifyEngine::with_options(o);
+    e.start(false).unwrap();
+    let pid = e.pid().unwrap();
+    // NIRUSPOT gets the sleep flag (default 10 minutes).
+    let argv: Vec<String> = serde_json::from_value(sb.starts()[0]["argv"].clone()).unwrap();
+    let i = argv.iter().position(|a| a == "--idle-sleep").unwrap();
+    assert_eq!(argv[i + 1], "600");
+    assert!(wait_for(|| e.asleep(), 8.0));
+    assert!(e.wake());
+    assert!(wait_for(|| !e.asleep(), 5.0));
+    assert!(sb
+        .starts()
+        .iter()
+        .any(|v| v["woke"].as_i64() == Some(pid as i64)));
+    assert!(alive(pid), "SIGUSR1 must wake, not stop the receiver");
+    assert!(!e.wake(), "an awake receiver gets no signal");
+    e.close();
+
+    // A stale asleep file never makes NPLAY signal a librespot.
+    let e = sb.engine();
+    e.start(false).unwrap();
+    let pid = e.pid().unwrap();
+    std::fs::write(sb.system_cache.join(ASLEEP_FILE), format!("{pid}\n")).unwrap();
+    assert!(!e.wake());
+    assert!(alive(pid));
+    e.close();
 }
 
 #[test]
