@@ -10,7 +10,7 @@ names in parentheses are the 1.x modules.
 - `src/app.rs`, `src/app/*` (`app.py`): the engine. Playback sessions with generation guards, contexts, queue, shuffle/repeat, resume (`session.json`), Spotify dispatch, statistics, sleep timer, the `:` commands, `doctor`. It talks to a front end through the `Ui` trait, implemented by the terminal UI and by the service. A ticker thread (checkpoints, listening tracker, sleep, sync) runs only while something plays.
 - `src/navigation.rs` (`navigation.py`): source browsing, menus and provider actions.
 - `src/services/` (`services/*.py`): federated search, settings, the serialized mpv start coordinator.
-- `src/player.rs` (`player.py`): mpv IPC and end-of-track handling. mpv starts idle; media is sent with `loadfile` over the private IPC socket, never in argv. mpv's log is piped through redaction.
+- `src/player.rs` (`player.py`): mpv IPC and end-of-track handling. mpv starts idle; media is sent with `loadfile` over the private IPC socket, never in argv. mpv's log is piped through redaction. mpv's audio stream is named `NPLAY` (`--audio-client-name`) and, like the local Spotify engine's stream, carries the property `nplay.stream = true` (`PIPEWIRE_PROPS` and `PULSE_PROP_nplay.stream` in the player's environment), so NIRUAMP's equalizer and mixers can tell NPLAY's music from other players.
 - `src/redact.rs`, `src/log.rs`: the one credential redaction helper used by every log path; the private rotating log.
 - `src/privacy.rs`: `--doctor` privacy checks.
 - `src/db.rs`, `src/db/*` (`db.py`): SQLite local library (same schema and file), scanner with lofty tags and embedded art, playlists, favorites, history, ratings, discoveries, bookmarks and radio stations.

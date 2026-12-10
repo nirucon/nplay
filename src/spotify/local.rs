@@ -1133,6 +1133,9 @@ impl Inner {
                 env.push((k.into(), v.into()));
             }
         }
+        // Tag the stream as NPLAY's (NIRUAMP's equalizer matches on it).
+        let pw_props = std::env::var("PIPEWIRE_PROPS").ok();
+        env.extend(crate::player::stream_tag_env(pw_props.as_deref()));
         // First run: librespot runs its OAuth flow and persists its
         // credential blob. Later runs reuse that blob without a browser.
         if oauth {

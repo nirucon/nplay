@@ -1,3 +1,11 @@
+# NPLAY 2.2.1: NPLAY's audio streams are marked
+
+- mpv's audio stream is now named `NPLAY` (it was `mpv`), and every player
+  NPLAY starts (mpv, NIRUSPOT, librespot) tags its PipeWire/Pulse stream with
+  `nplay.stream = true`. NIRUAMP's equalizer finds NPLAY's music by that tag
+  instead of reading the process tree, and mixers show NPLAY by name.
+  A `PIPEWIRE_PROPS` value of your own is kept (the tag is added to it).
+
 # NPLAY 2.2.0: Spotify on every machine
 
 - **Spotify handoff with Spotify Connect.** `nirux handoff HOST` now moves

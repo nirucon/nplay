@@ -152,6 +152,33 @@ fn fmt_g(v: f64) -> String {
     }
 }
 
+/// The stream name NPLAY gives mpv's audio (`application.name`).
+pub const MPV_CLIENT_NAME: &str = "NPLAY";
+
+/// The stream property that marks NPLAY's own playback streams (mpv and the
+/// local Spotify engine). NIRUAMP's equalizer matches on it.
+pub const STREAM_TAG: &str = "nplay.stream";
+
+/// Environment for a player NPLAY starts: tags its audio stream with
+/// `nplay.stream = true` for PipeWire's native API (`PIPEWIRE_PROPS`, merged
+/// into a value the user already set) and for Pulse clients
+/// (`PULSE_PROP_nplay.stream`). `existing` is the current `PIPEWIRE_PROPS`.
+pub fn stream_tag_env(existing: Option<&str>) -> Vec<(String, String)> {
+    let tag = format!("{STREAM_TAG} = true");
+    let props = match existing.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(e) if e.starts_with('{') && e.ends_with('}') => {
+            format!("{} {tag} }}", e[..e.len() - 1].trim_end())
+        }
+        // Not an object (unexpected): the bare form PipeWire also accepts.
+        Some(e) => format!("{{ {e} {tag} }}"),
+        None => format!("{{ {tag} }}"),
+    };
+    vec![
+        ("PIPEWIRE_PROPS".into(), props),
+        (format!("PULSE_PROP_{STREAM_TAG}"), "true".into()),
+    ]
+}
+
 /// The argv after the program name. No media URL is ever included.
 pub fn mpv_args(sock: &Path, log_fd: i32, opts: &StartOptions) -> Vec<String> {
     let yn = |b: bool| if b { "yes" } else { "no" };
@@ -168,6 +195,9 @@ pub fn mpv_args(sock: &Path, log_fd: i32, opts: &StartOptions) -> Vec<String> {
         format!("--replaygain-preamp={}", fmt_g(opts.preamp)),
         format!("--replaygain-clip={}", yn(opts.clip)),
         format!("--gapless-audio={}", yn(opts.gapless)),
+        // Names the PipeWire/Pulse stream "NPLAY" (mpv's default is "mpv"),
+        // so mixers and NIRUAMP's equalizer can tell NPLAY's music apart.
+        format!("--audio-client-name={MPV_CLIENT_NAME}"),
     ];
     if let Some(m) = opts.volume_max {
         a.push(format!("--volume-max={}", fmt_g(m)));
@@ -465,6 +495,8 @@ impl Player {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        let pw_props = std::env::var("PIPEWIRE_PROPS").ok();
+        cmd.envs(stream_tag_env(pw_props.as_deref()));
         unsafe {
             cmd.pre_exec(move || {
                 // start_new_session=True, and pass the log pipe's write end.
@@ -869,6 +901,20 @@ mod tests {
         assert!(d.contains(&"--gapless-audio=no".to_string()));
         assert!(!d.iter().any(|x| x.starts_with("--volume-max")));
         assert!(!d.iter().any(|x| x.starts_with("--script-opts")));
+        assert!(d.contains(&"--audio-client-name=NPLAY".to_string()));
+    }
+
+    #[test]
+    fn stream_tag_env_marks_and_merges() {
+        let e = stream_tag_env(None);
+        assert!(e.contains(&("PIPEWIRE_PROPS".into(), "{ nplay.stream = true }".into())));
+        assert!(e.contains(&("PULSE_PROP_nplay.stream".into(), "true".into())));
+        let e = stream_tag_env(Some("{ media.role = Movie }"));
+        assert_eq!(e[0].1, "{ media.role = Movie nplay.stream = true }");
+        let e = stream_tag_env(Some("  "));
+        assert_eq!(e[0].1, "{ nplay.stream = true }");
+        let e = stream_tag_env(Some("node.latency=1024/48000"));
+        assert_eq!(e[0].1, "{ node.latency=1024/48000 nplay.stream = true }");
     }
 
     #[test]

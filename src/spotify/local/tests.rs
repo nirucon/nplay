@@ -557,6 +557,10 @@ fn oauth_receiver_cannot_open_its_own_browser() {
         env.iter().any(|v| v == "PULSE_PROP_media.role=music")
             || std::env::var_os("PULSE_PROP_media.role").is_some()
     );
+    assert!(env.iter().any(|v| v == "PULSE_PROP_nplay.stream=true"));
+    assert!(env
+        .iter()
+        .any(|v| v.starts_with("PIPEWIRE_PROPS=") && v.contains("nplay.stream = true")));
     e.close();
 }
 
