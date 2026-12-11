@@ -12,6 +12,9 @@ Environment:
   FAKE_LIBRESPOT_AUTH_DELAY  seconds before credentials are written (0.4)
   FAKE_LIBRESPOT_EXIT        "CODE:MESSAGE": log MESSAGE as a NIRUSPOT ERROR line
                              and exit with CODE at once (3 = needs authorization)
+  FAKE_NIRUSPOT_VERSION      the version a niruspot-named fake reports (0.1.0);
+                             with --status-socket it serves one playing status
+                             line per reader, as NIRUSPOT 0.3.0 does
 """
 import json
 import os
@@ -23,7 +26,7 @@ argv = sys.argv[1:]
 if "--version" in argv:
     name = os.path.basename(sys.argv[0])
     if name.startswith("niruspot"):
-        print("niruspot 0.1.0 (librespot 0.8.0) (NPLAY test fake)")
+        print("niruspot " + os.environ.get("FAKE_NIRUSPOT_VERSION", "0.1.0"))
     else:
         print("librespot 0.8.0 (NPLAY test fake)")
     raise SystemExit(0)
@@ -63,6 +66,25 @@ if os.path.basename(sys.argv[0]).startswith("niruspot"):
     if os.environ.get("FAKE_NIRUSPOT_ASLEEP") == "1":
         with open(asleep, "w", encoding="utf-8") as f:
             f.write(f"{os.getpid()}\n")
+
+status = value("--status-socket")
+if status:
+    import socket
+    import threading
+
+    def serve():
+        srv = socket.socket(socket.AF_UNIX)
+        srv.bind(status)
+        srv.listen(4)
+        while True:
+            c, _ = srv.accept()
+            now = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+            c.sendall((json.dumps({"niruspot": 1, "state": "playing",
+                                   "track": "spotify:track:4uLU6hMCjMI75M1A2tKUQC",
+                                   "position_ms": 12000, "at_ns": now, "latency_ms": 20,
+                                   "duration_ms": 200000}) + "\n").encode())
+
+    threading.Thread(target=serve, daemon=True).start()
 
 exit_spec = os.environ.get("FAKE_LIBRESPOT_EXIT")
 if exit_spec:

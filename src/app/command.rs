@@ -473,6 +473,14 @@ impl App {
                 "optional / missing (niruspot or librespot)".into()
             }
         ));
+        if e.running() {
+            out.push(match e.serves_position() {
+                Some(buf) => format!(
+                    "spotify position from the local receiver (heard, not decoded) · output buffer {buf} ms"
+                ),
+                None => "spotify position from the Web API (NIRUSPOT 0.3.0+ reports the heard position)".into(),
+            });
+        }
         // Whether the reusable login is stored (never its content): with it,
         // local playback starts after reboots, suspend and updates without
         // a new authorization.

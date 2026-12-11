@@ -184,8 +184,19 @@ pub(crate) fn desktop_browser_command_in(
 
 /// Run a short helper and return its stdout (bounded wait, killed after).
 pub(crate) fn run_capture(exe: &Path, args: &[&str], timeout: Duration) -> Option<String> {
+    run_capture_env(exe, args, &[], timeout)
+}
+
+/// `run_capture` with extra environment variables.
+pub(crate) fn run_capture_env(
+    exe: &Path,
+    args: &[&str],
+    env: &[(String, String)],
+    timeout: Duration,
+) -> Option<String> {
     let mut child = Command::new(exe)
         .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

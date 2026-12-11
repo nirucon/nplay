@@ -1,3 +1,20 @@
+# NPLAY 2.3.0: the Spotify position you hear
+
+- **Position from the local receiver.** While NIRUSPOT (0.3.0 or newer) is
+  the active Spotify device, NPLAY takes the position from the receiver's
+  status socket instead of interpolating the Web API's, which lagged behind,
+  jumped with every poll and knew nothing of the local output buffer. The
+  shown position now matches what is heard within a few milliseconds, also
+  right after a seek, a pause, a resume and a change of track (measured in
+  a private PipeWire: mean 2 to 3 ms, at most 20 ms on the first click after
+  a start). Pauses and resumes on the receiver show at once, not at the next
+  poll. Other devices and older receivers keep the Web API path.
+- NIRUSPOT gets `--status-socket` (mode 0600, in NPLAY's private runtime
+  directory) and `--output-buffer` from the new `spotify_local_output_buffer`
+  (ms, default 40; 0 = the sound server's default). With the smaller buffer
+  the Spotify stream asks PipeWire for a 10 ms quantum instead of 105 ms.
+- The installer pins NIRUSPOT 0.3.0.
+
 # NPLAY 2.2.1: NPLAY's audio streams are marked
 
 - mpv's audio stream is now named `NPLAY` (it was `mpv`), and every player

@@ -7,6 +7,7 @@ use crate::core::{Error, Result};
 use crate::model::{Meta, Track};
 use crate::paths::monotonic;
 use crate::spotify::is_stale_device_error;
+use crate::spotify::status::LocalStatus;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +24,67 @@ fn device_id(d: &Meta) -> String {
     d.get("id").map(crate::model::value_str).unwrap_or_default()
 }
 
+fn device_name(d: &Meta) -> String {
+    d.get("name")
+        .map(crate::model::value_str)
+        .unwrap_or_default()
+}
+
+/// Whether the local receiver's status describes `track_id` on the active
+/// device `device`: it plays that track (only one device plays at a time),
+/// or the active device is the local receiver and it paused there.
+pub(crate) fn local_status_applies(
+    s: &LocalStatus,
+    track_id: &str,
+    device: &str,
+    local_name: &str,
+) -> bool {
+    matches!(s.state.as_str(), "playing" | "paused")
+        && !track_id.is_empty()
+        && s.track_id() == track_id
+        && (s.playing() || (!device.is_empty() && device == local_name))
+}
+
 impl App {
+    /// NIRUSPOT's heard position for what NPLAY shows, when the local
+    /// receiver plays it (see `spotify/status.rs`).
+    pub(crate) fn local_spotify_status(&self, st: &super::State) -> Option<LocalStatus> {
+        let s = self.spotify.local.status()?;
+        let cur = st.current.as_ref().filter(|t| t.source == "spotify")?;
+        local_status_applies(
+            &s,
+            &cur.id,
+            &device_name(&st.spotify_state.device),
+            &self.spotify.local_name(),
+        )
+        .then_some(s)
+    }
+
+    /// A new status from the local receiver: a pause, a resume, a seek or a
+    /// new track is shown at once instead of at the next Web API poll.
+    pub(crate) fn local_status_changed(&self) {
+        let start_poll = {
+            let mut st = self.state();
+            let Some(ls) = self.local_spotify_status(&st) else {
+                return;
+            };
+            let now = monotonic();
+            let playing = ls.playing();
+            st.spotify_state.progress = Some(ls.position_at(now));
+            st.spotify_state.seen = Some(now);
+            let flipped = st.spotify_state.is_playing != playing;
+            if flipped {
+                st.spotify_state.is_playing = playing;
+                st.playback_state.state = if playing { "playing" } else { "paused" }.into();
+            }
+            flipped && playing && !st.spotify_polling
+        };
+        if start_poll {
+            self.spotify_poll_start(None);
+        }
+        self.state_changed(&["PlaybackStatus"]);
+    }
+
     /// The runtime Connect device id (never a persisted librespot id).
     pub(crate) fn spotify_device_id(&self) -> String {
         self.state().spotify_state.device_id()
@@ -770,7 +831,7 @@ impl App {
                     st.current.as_ref().map(|t| t.id.clone()),
                 )
             };
-            let ps = match self.spotify.state() {
+            let mut ps = match self.spotify.state() {
                 Ok(ps) => ps,
                 Err(e) => {
                     error!(
@@ -781,6 +842,19 @@ impl App {
                     continue;
                 }
             };
+            // The local receiver knows better than the Web API, which lags
+            // behind a pause or a resume and jumps with every poll.
+            if let (Some(ls), Some(t)) = (self.spotify.local.status(), ps.track.as_ref()) {
+                if local_status_applies(
+                    &ls,
+                    &t.id,
+                    &device_name(&ps.device),
+                    &self.spotify.local_name(),
+                ) {
+                    ps.is_playing = ls.playing();
+                    ps.progress = ls.position_at(monotonic());
+                }
+            }
             let mut changed_to: Option<Track> = None;
             {
                 let mut st = self.state();
@@ -903,5 +977,39 @@ impl App {
         if gen == st.playback_generation && tgen == st.spotify_track_generation {
             st.spotify_polling = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod local_status_tests {
+    use super::*;
+
+    fn status(state: &str) -> LocalStatus {
+        LocalStatus {
+            state: state.into(),
+            track: "spotify:track:abc".into(),
+            position: 1.0,
+            at: 0.0,
+            duration: 0.0,
+            latency_ms: 20.0,
+        }
+    }
+
+    #[test]
+    fn the_local_status_applies_to_its_own_track_on_its_own_device() {
+        let me = "NPLAY othala";
+        // Playing that very track: only one device plays at a time.
+        assert!(local_status_applies(&status("playing"), "abc", "", me));
+        assert!(local_status_applies(&status("playing"), "abc", "Phone", me));
+        // Paused: only while the local receiver is the active device (the
+        // music may have moved to the phone, which pauses this one).
+        assert!(local_status_applies(&status("paused"), "abc", me, me));
+        assert!(!local_status_applies(&status("paused"), "abc", "Phone", me));
+        assert!(!local_status_applies(&status("paused"), "abc", "", me));
+        // Another track, or no track, or a stopped receiver: the Web API.
+        assert!(!local_status_applies(&status("playing"), "xyz", me, me));
+        assert!(!local_status_applies(&status("playing"), "", me, me));
+        assert!(!local_status_applies(&status("stopped"), "abc", me, me));
+        assert!(!local_status_applies(&status("loading"), "abc", me, me));
     }
 }

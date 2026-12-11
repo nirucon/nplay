@@ -35,11 +35,19 @@ impl App {
         self.player.active() && self.player.prop_bool("pause") != Some(true)
     }
 
-    /// Position in seconds; Spotify is interpolated from the last poll.
+    /// Position in seconds; Spotify comes from the local receiver while it
+    /// plays, else it is interpolated from the last Web API poll.
     pub fn playback_position(&self) -> f64 {
         let spotify = {
             let st = self.state();
-            if st.is_spotify() {
+            if let Some(ls) = st
+                .is_spotify()
+                .then(|| self.local_spotify_status(&st))
+                .flatten()
+            {
+                // What the local receiver plays right now (heard, not decoded).
+                Some(ls.position_at(monotonic()))
+            } else if st.is_spotify() {
                 let s = &st.spotify_state;
                 let base = s.progress.unwrap_or(st.resume_position);
                 let now = monotonic();

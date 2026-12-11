@@ -745,6 +745,14 @@ impl App {
                 a.on_track_end();
             }
         })));
+        let weak = Arc::downgrade(&app);
+        app.spotify
+            .local
+            .set_status_listener(Some(Arc::new(move |_| {
+                if let Some(a) = weak.upgrade() {
+                    a.local_status_changed();
+                }
+            })));
         let mpris = Mpris::new(
             Arc::new(MprisBridge(Arc::downgrade(&app))),
             app.artwork_cache.clone(),

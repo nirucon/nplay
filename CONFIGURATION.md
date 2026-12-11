@@ -87,6 +87,7 @@ spotify_local_backend = pulseaudio
 spotify_local_bitrate = 320
 spotify_local_volume = 70
 spotify_local_sleep_after = 10
+spotify_local_output_buffer = 40
 spotify_normalization_pregain = 0
 ```
 
@@ -112,6 +113,16 @@ was). While it sleeps the device is not in other Spotify apps' device lists;
 use `0` if you want to start playback on it from a phone at any time.
 NIRUSPOT also closes the audio output while paused, so the sound card can
 suspend.
+
+With NIRUSPOT 0.3.0 or newer NPLAY reads the position from the receiver
+itself while it is the active Spotify device: what you hear, corrected for
+the sound server's buffer, also right after a seek, a pause, a resume or a
+new track (NIRUSPOT's docs/STATUS.md). The Web API's position, which lags and
+jumps with every poll, is used only for other devices (a phone, a speaker)
+and for older receivers. A pause or a resume on the receiver also shows at
+once instead of at the next poll. `spotify_local_output_buffer` (ms, default
+40, 10 to 500; 0 = the sound server's default) is NIRUSPOT's output buffer:
+raise it only if Spotify crackles on a very busy machine.
 
 `spotify_playback` accepts:
 

@@ -520,6 +520,8 @@ struct State {
 
 struct Inner {
     opts: EngineOptions,
+    /// NIRUSPOT's heard position (`status.rs`).
+    status: Arc<super::status::StatusFeed>,
     root: PathBuf,
     cache: PathBuf,
     system_cache: PathBuf,
@@ -558,6 +560,7 @@ impl LocalSpotifyEngine {
         }
         let inner = Arc::new(Inner {
             opts,
+            status: Arc::new(super::status::StatusFeed::default()),
             root,
             cache,
             system_cache,
@@ -693,6 +696,32 @@ impl LocalSpotifyEngine {
 
     pub fn lock_path(&self) -> PathBuf {
         self.inner.lock_path()
+    }
+
+    /// The local receiver's heard position (NIRUSPOT 0.3.0+, while it runs).
+    pub fn status(&self) -> Option<super::status::LocalStatus> {
+        self.inner.status.latest()
+    }
+
+    /// For the doctor: whether the running receiver serves its heard
+    /// position (`Some(output buffer)` from its command line).
+    pub fn serves_position(&self) -> Option<String> {
+        let argv = read_cmdline(self.pid()?);
+        if !argv.iter().any(|a| a.starts_with("--status-socket")) {
+            return None;
+        }
+        let buf = argv
+            .iter()
+            .position(|a| a == "--output-buffer")
+            .and_then(|i| argv.get(i + 1))
+            .cloned()
+            .unwrap_or_else(|| "default".into());
+        Some(buf)
+    }
+
+    /// Called on every change of `status()` (from the reader thread).
+    pub fn set_status_listener(&self, f: Option<super::status::Listener>) {
+        self.inner.status.set_listener(f);
     }
 
     pub fn pid_path(&self) -> PathBuf {
@@ -935,6 +964,32 @@ impl Inner {
             .join(format!("librespot-{}.json", self.key()))
     }
 
+    /// NIRUSPOT's status socket, beside the lock in the private runtime dir.
+    fn status_socket(&self) -> PathBuf {
+        self.runtime().join(format!("niruspot-{}.sock", self.key()))
+    }
+
+    /// Follow the status socket of a receiver NPLAY did not start (it was
+    /// running already), when its command line names one.
+    fn follow_adopted(&self, pid: i32) {
+        if self.status.latest().is_some() {
+            return;
+        }
+        let argv = read_cmdline(pid);
+        let sock = argv
+            .iter()
+            .position(|a| a == "--status-socket")
+            .and_then(|i| argv.get(i + 1))
+            .map(PathBuf::from)
+            .or_else(|| {
+                argv.iter()
+                    .find_map(|a| a.strip_prefix("--status-socket=").map(PathBuf::from))
+            });
+        if let Some(p) = sock {
+            self.status.follow(p);
+        }
+    }
+
     fn flock(&self) -> std::io::Result<std::fs::File> {
         use std::os::fd::AsRawFd;
         let p = self.lock_path();
@@ -1076,6 +1131,7 @@ impl Inner {
         st.adopted = None;
         if let Some(pid) = self.reconcile_others_locked(st, oauth) {
             st.adopted = Some(pid);
+            self.follow_adopted(pid);
             return Ok(true);
         }
         if !oauth && !self.has_credentials() {
@@ -1123,6 +1179,31 @@ impl Inner {
             .file_name()
             .is_some_and(|n| n.to_string_lossy().starts_with("niruspot"));
         args.extend(engine_tuning(&|k, d| self.setting(k, d), niruspot));
+        // NIRUSPOT 0.3.0+: the heard position on a socket, and the size of
+        // its output buffer.
+        let status_sock = (niruspot
+            && super::status::supports_status(
+                &super::browser::run_capture_env(
+                    b,
+                    &["--version"],
+                    &self.opts.env,
+                    Duration::from_secs(2),
+                )
+                .unwrap_or_default(),
+            ))
+        .then(|| self.status_socket());
+        if let Some(p) = &status_sock {
+            args.extend(["--status-socket".into(), p.to_string_lossy().into_owned()]);
+            let buf = self.setting("spotify_local_output_buffer", "40");
+            match buf.trim().parse::<u32>() {
+                Ok(n) if n == 0 || (10..=500).contains(&n) => {
+                    args.extend(["--output-buffer".into(), n.to_string()])
+                }
+                _ => warn!(
+                    "spotify_local_output_buffer = {buf:?} ignored (10 to 500 ms, 0 = the sound server's default)"
+                ),
+            }
+        }
         let mut env: Vec<(String, String)> = Vec::new();
         let mut remove_browser = false;
         for (k, v) in [
@@ -1242,6 +1323,9 @@ impl Inner {
             }
         }
         self.write_pidfile(pid);
+        if let Some(p) = status_sock {
+            self.status.follow(p);
+        }
         info!(
             "librespot process started pid={pid} oauth={} log={}",
             if oauth { "True" } else { "False" },
@@ -1252,6 +1336,7 @@ impl Inner {
 
     fn stop_owned_locked(&self, st: &mut State) {
         let Some(mut p) = st.proc.take() else { return };
+        self.status.clear();
         let pid = p.id() as i32;
         if matches!(p.try_wait(), Ok(None)) {
             unsafe {

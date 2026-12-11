@@ -740,6 +740,54 @@ fn niruspot_engine_lifecycle_and_name() {
 }
 
 #[test]
+fn niruspot_0_3_serves_the_heard_position() {
+    let sb = Sandbox::new();
+    sb.authorize();
+    std::os::unix::fs::symlink(FAKE, sb.bin.join("niruspot")).unwrap();
+    let mut o = sb.options(&[]);
+    o.binary = Some(sb.bin.join("niruspot"));
+    o.env.push(("FAKE_NIRUSPOT_VERSION".into(), "0.3.0".into()));
+    let e = LocalSpotifyEngine::with_options(o);
+    e.start(false).unwrap();
+    assert!(wait_for(|| e.status().is_some(), 8.0));
+    let s = e.status().unwrap();
+    assert_eq!(s.track_id(), "4uLU6hMCjMI75M1A2tKUQC");
+    assert!(s.playing());
+    assert_eq!(s.position, 12.0);
+    let argv = sb.starts().into_iter().find_map(|r| {
+        r.get("argv").and_then(|a| a.as_array()).map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect::<Vec<_>>()
+        })
+    });
+    let argv = argv.unwrap();
+    let i = argv.iter().position(|a| a == "--status-socket").unwrap();
+    assert!(argv[i + 1].ends_with(".sock"));
+    let j = argv.iter().position(|a| a == "--output-buffer").unwrap();
+    assert_eq!(argv[j + 1], "40");
+    e.close();
+    assert!(wait_for(|| e.status().is_none(), 5.0));
+}
+
+#[test]
+fn older_niruspot_gets_no_status_socket() {
+    let sb = Sandbox::new();
+    sb.authorize();
+    std::os::unix::fs::symlink(FAKE, sb.bin.join("niruspot")).unwrap();
+    let mut o = sb.options(&[]);
+    o.binary = Some(sb.bin.join("niruspot"));
+    let e = LocalSpotifyEngine::with_options(o);
+    e.start(false).unwrap();
+    assert!(wait_for(|| !sb.starts().is_empty(), 8.0));
+    let rec = format!("{:?}", sb.starts());
+    assert!(!rec.contains("--status-socket"), "{rec}");
+    assert!(!rec.contains("--output-buffer"), "{rec}");
+    assert!(e.status().is_none());
+    e.close();
+}
+
+#[test]
 fn a_sleeping_niruspot_is_woken_with_sigusr1() {
     let sb = Sandbox::new();
     sb.authorize();

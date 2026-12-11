@@ -214,6 +214,7 @@ fn defaults() -> Vec<(&'static str, String)> {
         ("spotify_local_engine", "auto"),
         ("spotify_local_name", "NPLAY"),
         ("spotify_local_name_host", "true"),
+        ("spotify_local_output_buffer", "40"),
         ("spotify_normalization_pregain", "0"),
         ("spotify_local_sleep_after", "10"),
         ("spotify_local_backend", "pulseaudio"),
