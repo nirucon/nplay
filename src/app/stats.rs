@@ -85,7 +85,7 @@ impl App {
             ),
         ];
         for (label, key) in PERIODS {
-            let mark = if period == *key { "● " } else { "  " };
+            let mark = crate::tui::glyphs::selected(period == *key);
             items.push(Row::entry(
                 format!("{mark}{label}"),
                 format!("stats:period:{key}"),

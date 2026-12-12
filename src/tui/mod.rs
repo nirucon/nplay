@@ -26,6 +26,7 @@
 //! - Rendering: [`render`] (pure, ratatui `Buffer`), key bindings: [`keys`],
 //!   text prompt: [`prompt`].
 
+pub mod glyphs;
 pub mod keys;
 pub mod prompt;
 pub mod render;
@@ -516,6 +517,7 @@ pub fn run(app: Arc<App>, query: &str, handoff: Option<crate::nirulink_contract:
         })),
     );
 
+    glyphs::init(&app.cfg.get("icons", "auto"));
     let mut tui = Tui {
         sh: sh.clone(),
         ui: ui.clone(),

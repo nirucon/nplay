@@ -1,3 +1,19 @@
+# NPLAY 2.4.0: Nirufont icons in the terminal
+
+- **Nirufont status marks.** With Nirufont installed (NIRUX installs it) the
+  terminal UI shows Nirufont icons for the playing mark in the transport
+  line, the live radio mark (Solid), the song now on the radio, the chosen
+  theme and visualizer style (a check), the statistics period (radio
+  buttons) and the active (Solid speaker) and preferred (star) Spotify
+  device. Every mark keeps its width, so nothing shifts.
+- **The old marks stay the fallback.** New `icons` setting in `config.ini`:
+  `auto` (default) uses the icons only when fontconfig has Nirufont Mono and
+  NPLAY is not running over SSH; `nirufont` always; `unicode` keeps the
+  plain ▶ ● ♪ ✓ ◆ marks used before. A terminal cannot tell NPLAY its
+  font, so choose `unicode` if a terminal shows boxes. The rating stars,
+  the progress bar and the service (and the rows it hands to NIRUAMP) keep
+  plain Unicode.
+
 # NPLAY 2.3.0: the Spotify position you hear
 
 - **Position from the local receiver.** While NIRUSPOT (0.3.0 or newer) is

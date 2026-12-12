@@ -364,11 +364,12 @@ pub fn transport_line(t: &Track, radio: &Map<String, Value>, tele: &Telemetry) -
         } else {
             "LIVE".into()
         };
-        format!("● {} · {prog}", t.title)
+        format!("{} {} · {prog}", super::glyphs::live(), t.title)
     } else {
         let dur = if tele.dur > 0.0 { tele.dur } else { t.duration };
         format!(
-            "▶ {} · {}   {} / {}",
+            "{} {} · {}   {} / {}",
+            super::glyphs::play(),
             t.artist,
             t.title,
             fmt(tele.pos),
@@ -674,7 +675,14 @@ fn draw_home(buf: &mut Buffer, st: &TuiState, cx: &Ctx, s: &Styles, h: i32, w: i
     let mut cb: i32;
     if t.kind == "radio" {
         let info = &cx.av.radio;
-        put(buf, x, 10, &format!("● LIVE · {}", t.title), barw, s.bold);
+        put(
+            buf,
+            x,
+            10,
+            &format!("{} LIVE · {}", super::glyphs::live(), t.title),
+            barw,
+            s.bold,
+        );
         cb = 11;
         let prog = mstr(info, "program");
         let ep = mstr(info, "episode");
@@ -696,7 +704,14 @@ fn draw_home(buf: &mut Buffer, st: &TuiState, cx: &Ctx, s: &Styles, h: i32, w: i
             cb += 1;
         }
         if !song.is_empty() {
-            put(buf, x, cb, &clip(&format!("♪ {song}"), bw), barw, s.muted);
+            put(
+                buf,
+                x,
+                cb,
+                &clip(&format!("{} {song}", super::glyphs::note()), bw),
+                barw,
+                s.muted,
+            );
             cb += 1;
         }
         let nxt = mstr(info, "next_program");

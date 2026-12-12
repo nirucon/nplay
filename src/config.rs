@@ -193,6 +193,7 @@ fn defaults() -> Vec<(&'static str, String)> {
         ("visualizer", "true"),
         ("visualizer_height", "10"),
         ("kitty_artwork", "true"),
+        ("icons", "auto"),
         ("now_playing_view", "normal"),
         ("theme", "niru-noir"),
         ("sr_enabled", "true"),

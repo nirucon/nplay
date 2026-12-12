@@ -25,6 +25,8 @@ Change roots in **Settings → Library → Music folders**, then rescan with `u`
 
 `now_playing_view` can be `normal`, `artwork` or `visualizer`. `kitty_artwork = true` enables Kitty graphics when supported. Other terminals use the text/media fallback.
 
+`icons` picks the status marks of the terminal UI (the playing and live marks, the radio song, the chosen theme and visualizer style, the statistics period and the Spotify devices). `auto` (default) uses the Nirufont icons when fontconfig has Nirufont Mono (NIRUX installs it) and NPLAY is not running over SSH, `nirufont` always uses them and `unicode` keeps the plain marks (▶ ● ♪ ✓ ◆) that were used before and stay the fallback. A terminal cannot tell NPLAY which font it draws with: choose `unicode` if the terminal shows boxes. Each mark keeps its width either way. The rating stars and the progress bar stay plain Unicode.
+
 ## Local library persistence
 
 `music_dirs` is a colon-separated list of roots and defaults to `~/Music`. Scans recurse into subdirectories. `auto_library_refresh = true` performs an incremental background refresh at startup; unchanged files are skipped using their modification time.

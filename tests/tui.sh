@@ -181,7 +181,8 @@ send(b"/"); send(b"\r"); wait_for(has("Song A"), 2, "filter cleared")
 send(b"g"); send(b"\r")
 wait_for(lambda: "Playing" in scr.row(-2) and "Song A" in scr.row(-2), 5, "playing Song A (status line)")
 send(b"b")
-wait_for(lambda: "▶" in scr.row(-2) and "Song A" in scr.row(-2), 3, "transport line under lists")
+# ▶, or the Nirufont play icon (U+100400) when Nirufont is installed.
+wait_for(lambda: ("▶" in scr.row(-2) or "\U00100400" in scr.row(-2)) and "Song A" in scr.row(-2), 3, "transport line under lists")
 send(b"\x0e")  # Ctrl+N: Now Playing
 wait_for(lambda: "Song A" in scr.row(4) and "●" in scr.row(10), 3, "now playing view")
 def position():

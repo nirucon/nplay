@@ -485,7 +485,7 @@ impl TuiState {
         let mut items: Vec<Row> = crate::theme::available()
             .into_iter()
             .map(|(k, label)| {
-                let mark = if k == self.theme { "✓ " } else { "  " };
+                let mark = super::glyphs::chosen(k == self.theme);
                 Row::entry(
                     format!("{mark}{label}"),
                     format!("theme:{k}"),
@@ -538,11 +538,7 @@ impl TuiState {
         ]
         .iter()
         .map(|(label, key, desc)| {
-            let mark = if *key == self.visual_style {
-                "✓ "
-            } else {
-                "  "
-            };
+            let mark = super::glyphs::chosen(*key == self.visual_style);
             Row::entry(
                 format!("{mark}{label}"),
                 format!("visual-style:{key}"),

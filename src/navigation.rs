@@ -1553,11 +1553,11 @@ impl App {
                     }
                     let active = b(d, "is_active");
                     let mark = if active {
-                        "● "
+                        crate::tui::glyphs::active_device()
                     } else if id == preferred {
-                        "◆ "
+                        crate::tui::glyphs::preferred_device()
                     } else {
-                        ""
+                        String::new()
                     };
                     let ty = s(d, "type");
                     let vol = match d.get("volume_percent") {

@@ -1,6 +1,6 @@
 [package]
 name = "nplay"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Terminal music, radio and podcast player built around mpv, with a local control service"
@@ -25,6 +25,8 @@ md-5 = "0.10"
 sha2 = "0.10"
 fastrand = "2"
 unicode-width = "0.2"
+# Nirufont's icon map: the TUI's status marks when Nirufont is installed.
+nirufont-icons = { git = "https://github.com/nirucon/nirufont", tag = "v0.1.0" }
 
 [dev-dependencies]
 
