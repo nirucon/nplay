@@ -9,6 +9,7 @@ pub mod config;
 pub mod core;
 pub mod db;
 pub mod handoff;
+pub mod media;
 pub mod model;
 pub mod mpris;
 pub mod navigation;

@@ -19,7 +19,14 @@
 //!   and never cause deletion, nested symlinked dirs are not followed, batches
 //!   of `max(25, batch_size)` rows). `scan_config(&Config, progress, force)` is
 //!   1.x `App.scan` (`music_dirs`, `music_excludes`, `library_scan_batch`);
-//!   `roots(&Config)` is `App.roots`. `last_scan()` returns the last report as
+//!   `roots(&Config)` is `App.roots` plus the NIRUX media roots
+//!   (`crate::media`, `nirux_media`). A root that cannot be listed, is empty
+//!   while tracks are indexed below it, or hits a network error (EIO,
+//!   ETIMEDOUT, ESTALE, ...) is offline; a directory that fails to list for
+//!   another reason keeps its tracks.
+//! - Root health (`health.rs`): `set_roots(roots)`, `root_offline(path) ->
+//!   Option<label>` (bounded, cached 30 s), `root_known_online(root)`. Views
+//!   skip cover lookups below offline roots; playback refuses them at once. `last_scan()` returns the last report as
 //!   a JSON map. `ScanReport::to_map()` has the keys `checked new updated
 //!   removed total offline roots` (+ `done` in the final progress call).
 //!   `ProgressFn = Arc<dyn Fn(&Map<String, Value>) + Send + Sync>` gets
@@ -49,6 +56,7 @@
 //! - Radio: `radios`, `radio_add(name, url, homepage, artwork)`, `radio_delete`.
 
 mod fnmatch;
+pub mod health;
 mod sha1;
 pub mod tags;
 
@@ -105,6 +113,18 @@ const ORDER_LIBRARY: &str = "ORDER BY coalesce(nullif(album_artist,''),artist) C
 const ARTIST: &str = "coalesce(nullif(album_artist,''),artist)";
 
 pub type ProgressFn = Arc<dyn Fn(&Map<String, Value>) + Send + Sync>;
+
+/// How long one view may spend on cover lookups below a network root.
+const REMOTE_BUDGET: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Per-view cover lookup memo: folder covers per directory, root verdicts
+/// per root, and the start of the network lookups (for `REMOTE_BUDGET`).
+#[derive(Default)]
+struct CoverCtx {
+    dirs: HashMap<PathBuf, Option<String>>,
+    roots: Vec<(PathBuf, Option<health::RootVerdict>)>,
+    started: Option<std::time::Instant>,
+}
 /// Menu row `(label, id, subtitle)` as 1.x returned tuples.
 pub type Row3 = (String, String, String);
 
@@ -261,6 +281,52 @@ fn is_busy(e: &rusqlite::Error) -> bool {
     }
 }
 
+/// Errors that mean "the file system behind this path went away" (a dead
+/// NFS server, a soft mount timing out, a removed disk), as opposed to a
+/// single unreadable directory.
+fn is_network_error(e: &std::io::Error) -> bool {
+    matches!(
+        e.raw_os_error(),
+        Some(
+            libc::EIO
+                | libc::ETIMEDOUT
+                | libc::ESTALE
+                | libc::ENODEV
+                | libc::ENXIO
+                | libc::ENOMEDIUM
+                | libc::EHOSTUNREACH
+                | libc::EHOSTDOWN
+                | libc::ENETUNREACH
+                | libc::ENETDOWN
+                | libc::ENOTCONN
+                | libc::ECONNREFUSED
+                | libc::ECONNRESET
+                | libc::ECONNABORTED
+                | libc::ENOLINK
+                | libc::EREMOTEIO
+        )
+    )
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test hook: `list_dir` fails for these paths with this errno.
+    static FAIL_LIST: std::cell::RefCell<Vec<(PathBuf, i32)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `std::fs::read_dir` (tests can inject an error per path).
+fn list_dir(p: &Path) -> std::io::Result<std::fs::ReadDir> {
+    #[cfg(test)]
+    {
+        let fail = FAIL_LIST.with(|f| f.borrow().iter().find(|(x, _)| x == p).map(|x| x.1));
+        if let Some(code) = fail {
+            return Err(std::io::Error::from_raw_os_error(code));
+        }
+    }
+    std::fs::read_dir(p)
+}
+
 /// `~` / `~/x` expansion (Python `Path.expanduser`).
 pub fn expanduser(p: &str) -> PathBuf {
     if p == "~" {
@@ -304,6 +370,7 @@ pub struct DB {
     data_dir: PathBuf,
     conn: Arc<Mutex<Connection>>,
     last_scan: Arc<Mutex<Map<String, Value>>>,
+    health: Arc<health::Health>,
 }
 
 impl DB {
@@ -333,6 +400,7 @@ impl DB {
             data_dir: data_dir.to_path_buf(),
             conn: Arc::new(Mutex::new(c)),
             last_scan: Arc::new(Mutex::new(Map::new())),
+            health: Arc::new(health::Health::default()),
         };
         db.init(existed)?;
         Ok(db)
@@ -437,7 +505,12 @@ impl DB {
     }
 
     fn tracks(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Track>> {
-        Ok(self.rows(sql, p)?.iter().map(|r| self.track(r)).collect())
+        let mut ctx = CoverCtx::default();
+        Ok(self
+            .rows(sql, p)?
+            .iter()
+            .map(|r| self.track(r, &mut ctx))
+            .collect())
     }
 
     fn data_tracks(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Track>> {
@@ -449,23 +522,51 @@ impl DB {
         Ok(data.iter().filter_map(|d| parse_track(d)).collect())
     }
 
-    /// 1.x `_track`: map a library row to a local `Track`.
-    fn track(&self, r: &TrackRow) -> Track {
-        let f = Path::new(&r.path);
-        let mut cover = String::new();
-        // An explicit folder cover is intentional and therefore wins over embedded art.
-        if let Some(parent) = f.parent() {
-            for n in COVERS {
-                let q = parent.join(n);
-                if q.is_file() {
-                    cover = q.to_string_lossy().to_string();
-                    break;
+    /// The cover for a library file: an explicit folder cover wins over
+    /// embedded art. No file system access for a root that is offline, and
+    /// on a network root the lookups of one view stop after `REMOTE_BUDGET`.
+    fn cover(&self, f: &Path, ctx: &mut CoverCtx) -> String {
+        let parent = f.parent().map(Path::to_path_buf).unwrap_or_default();
+        let verdict = match ctx.roots.iter().find(|(d, _)| parent.starts_with(d)) {
+            Some((_, v)) => v.clone(),
+            None => {
+                let v = self.health.verdict(f);
+                if let Some(v) = &v {
+                    ctx.roots.push((PathBuf::from(&v.root), Some(v.clone())));
                 }
+                v
+            }
+        };
+        if let Some(v) = &verdict {
+            if !v.online
+                || (v.remote
+                    && ctx
+                        .started
+                        .get_or_insert_with(std::time::Instant::now)
+                        .elapsed()
+                        > REMOTE_BUDGET)
+            {
+                return String::new();
             }
         }
-        if cover.is_empty() {
-            cover = tags::embedded_cover(f, &self.data_dir);
-        }
+        let folder = ctx
+            .dirs
+            .entry(parent.clone())
+            .or_insert_with(|| {
+                COVERS
+                    .iter()
+                    .map(|n| parent.join(n))
+                    .find(|q| q.is_file())
+                    .map(|q| q.to_string_lossy().to_string())
+            })
+            .clone();
+        folder.unwrap_or_else(|| tags::embedded_cover(f, &self.data_dir))
+    }
+
+    /// 1.x `_track`: map a library row to a local `Track`.
+    fn track(&self, r: &TrackRow, ctx: &mut CoverCtx) -> Track {
+        let f = Path::new(&r.path);
+        let cover = self.cover(f, ctx);
         let mut meta = Map::new();
         meta.insert("suffix".into(), json!(tags::suffix(f)));
         meta.insert("album_artist".into(), json!(r.album_artist));
@@ -508,17 +609,53 @@ impl DB {
         self.last_scan.lock().map(|m| m.clone()).unwrap_or_default()
     }
 
-    /// 1.x `App.roots()`: `music_dirs` split on `:` with `~` expanded.
+    /// 1.x `App.roots()`: `music_dirs` split on `:` with `~` expanded,
+    /// followed by the NIRUX media server's music folders (`nirux_media`,
+    /// `crate::media`) that `music_dirs` does not already cover.
     pub fn roots(cfg: &Config) -> Vec<String> {
         let def = paths::home_dir()
             .join("Music")
             .to_string_lossy()
             .to_string();
-        cfg.get("music_dirs", &def)
+        let dirs: Vec<String> = cfg
+            .get("music_dirs", &def)
             .split(':')
             .filter(|x| !x.is_empty())
             .map(|x| norm_path(&expanduser(x).to_string_lossy()))
-            .collect()
+            .collect();
+        let media = crate::media::enabled(cfg)
+            .then(crate::media::Media::load)
+            .flatten();
+        crate::media::merge_roots(dirs, media.as_ref())
+    }
+
+    /// Register the library roots for `root_offline` (NIRUX media roots
+    /// count as remote). `scan` registers its roots too.
+    pub fn set_roots(&self, roots: &[String]) {
+        let media = crate::media::Media::load();
+        let rs: Vec<(String, bool)> = roots
+            .iter()
+            .filter(|x| !x.trim().is_empty())
+            .map(|x| {
+                let r = norm_path(&expanduser(x).to_string_lossy());
+                let remote = media.as_ref().is_some_and(|m| m.label(&r).is_some());
+                (r, remote)
+            })
+            .collect();
+        self.health.set_roots(&rs);
+    }
+
+    /// `Some(label)` ("music on nifelheim", else the root path) when the
+    /// registered root holding `path` is offline right now. Bounded: waits
+    /// at most about a second for a root that does not answer.
+    pub fn root_offline(&self, path: &str) -> Option<String> {
+        let v = self.health.verdict(Path::new(path))?;
+        (!v.online).then(|| crate::media::label_for(&v.root))
+    }
+
+    /// The last known state of a configured root (`None` = not checked yet).
+    pub fn root_known_online(&self, root: &str) -> Option<bool> {
+        self.health.known(&norm_path(root))
     }
 
     /// 1.x `App.scan()`: scan with the configured roots, excludes and batch size.
@@ -555,6 +692,14 @@ impl DB {
     /// never treated as mass deletion. Database writes are committed in small
     /// batches so playback checkpoints, history and playlists remain
     /// responsive during long scans.
+    ///
+    /// A root counts as offline when it does not resolve, cannot be listed,
+    /// or is empty while the index holds tracks below it (an unmounted mount
+    /// point or a failed automount). A network error (EIO, ETIMEDOUT, ESTALE,
+    /// ENODEV, EHOSTUNREACH, ...) anywhere below a root makes the whole root
+    /// offline for this scan. Any other failure to list a directory or stat a
+    /// file keeps the index entries below it: only files a complete listing
+    /// no longer shows are removed.
     pub fn scan(
         &self,
         roots: &[String],
@@ -563,17 +708,43 @@ impl DB {
         batch_size: usize,
         force: bool,
     ) -> Result<ScanReport> {
-        let mut online: Vec<PathBuf> = Vec::new();
+        self.set_roots(roots);
+        let existing: HashMap<String, (String, f64)> = self.read(|c| {
+            let mut st = c.prepare("SELECT id,path,mtime FROM tracks")?;
+            let v = st
+                .query_map([], |r| {
+                    Ok((v_str(r, "path"), (v_str(r, "id"), v_f64(r, "mtime"))))
+                })?
+                .collect();
+            v
+        })?;
+        let indexed_below = |r: &Path| existing.keys().any(|p| Path::new(p).starts_with(r));
+        // (configured root, resolved root) of the roots that are online.
+        let mut online: Vec<(String, PathBuf)> = Vec::new();
         let mut offline: Vec<String> = Vec::new();
         for x in roots.iter().filter(|x| !x.trim().is_empty()) {
             let r = expanduser(x);
+            let shown = norm_path(&r.to_string_lossy());
             match std::fs::canonicalize(&r) {
                 Ok(rr) => {
-                    if rr.is_dir() && !online.contains(&rr) {
-                        online.push(rr);
+                    if !rr.is_dir() || online.iter().any(|(_, o)| o == &rr) {
+                        continue;
+                    }
+                    let usable = match list_dir(&rr) {
+                        Ok(mut rd) => rd.next().is_some() || !indexed_below(&rr),
+                        Err(_) => false,
+                    };
+                    if usable {
+                        online.push((shown, rr));
+                    } else {
+                        self.health.record(&shown, None, false);
+                        offline.push(shown);
                     }
                 }
-                Err(_) => offline.push(norm_path(&r.to_string_lossy())),
+                Err(_) => {
+                    self.health.record(&shown, None, false);
+                    offline.push(shown);
+                }
             }
         }
         let patterns: Vec<String> = excludes
@@ -592,16 +763,13 @@ impl DB {
                     || fnmatch::fnmatch(&rel, &format!("*/{p}"))
             })
         };
-        let existing: HashMap<String, (String, f64)> = self.read(|c| {
-            let mut st = c.prepare("SELECT id,path,mtime FROM tracks")?;
-            let v = st
-                .query_map([], |r| {
-                    Ok((v_str(r, "path"), (v_str(r, "id"), v_f64(r, "mtime"))))
-                })?
-                .collect();
-            v
-        })?;
         let mut seen: HashSet<String> = HashSet::new();
+        // Directories whose listing failed and files whose stat failed: what
+        // the index holds below them is kept.
+        let mut kept_dirs: Vec<PathBuf> = Vec::new();
+        let mut kept_files: HashSet<String> = HashSet::new();
+        // Roots that went offline during the scan (index into `online`).
+        let mut lost: Vec<usize> = Vec::new();
         let (mut checked, mut new_count, mut updated, mut last_report) = (0u64, 0u64, 0u64, 0u64);
         let mut pending: Vec<(String, String, tags::Metadata, f64, f64)> = Vec::new();
         let batch = batch_size.max(25);
@@ -615,18 +783,48 @@ impl DB {
                 p(&m);
             }
         };
-        for root in &online {
+        for (i, (_, root)) in online.iter().enumerate() {
             let mut stack = vec![root.clone()];
-            while let Some(base) = stack.pop() {
-                let Ok(rd) = std::fs::read_dir(&base) else {
-                    continue;
+            'walk: while let Some(base) = stack.pop() {
+                let rd = match list_dir(&base) {
+                    Ok(rd) => rd,
+                    Err(e) => {
+                        if is_network_error(&e) {
+                            lost.push(i);
+                            break 'walk;
+                        }
+                        kept_dirs.push(base);
+                        continue;
+                    }
                 };
                 let mut dirs = Vec::new();
                 let mut files = Vec::new();
-                for e in rd.flatten() {
+                for e in rd {
+                    let e = match e {
+                        Ok(e) => e,
+                        Err(err) => {
+                            if is_network_error(&err) {
+                                lost.push(i);
+                                break 'walk;
+                            }
+                            // An incomplete listing: keep everything below it.
+                            kept_dirs.push(base.clone());
+                            continue;
+                        }
+                    };
                     let name = e.file_name().to_string_lossy().to_string();
                     let p = e.path();
-                    let Ok(ft) = e.file_type() else { continue };
+                    let ft = match e.file_type() {
+                        Ok(ft) => ft,
+                        Err(err) => {
+                            if is_network_error(&err) {
+                                lost.push(i);
+                                break 'walk;
+                            }
+                            kept_dirs.push(p);
+                            continue;
+                        }
+                    };
                     let is_dir = if ft.is_symlink() {
                         std::fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false)
                     } else {
@@ -648,9 +846,18 @@ impl DB {
                     if !AUDIO.contains(&tags::suffix(&f).as_str()) || excluded(&f, &name) {
                         continue;
                     }
-                    let (Ok(real), Ok(st)) = (std::fs::canonicalize(&f), std::fs::metadata(&f))
-                    else {
-                        continue;
+                    let (real, st) = match (std::fs::canonicalize(&f), std::fs::metadata(&f)) {
+                        (Ok(real), Ok(st)) => (real, st),
+                        (Err(e), _) | (_, Err(e)) => {
+                            if is_network_error(&e) {
+                                lost.push(i);
+                                break 'walk;
+                            }
+                            if e.kind() != std::io::ErrorKind::NotFound {
+                                kept_files.insert(f.to_string_lossy().to_string());
+                            }
+                            continue;
+                        }
                     };
                     let real = real.to_string_lossy().to_string();
                     if seen.contains(&real) {
@@ -693,12 +900,30 @@ impl DB {
             }
         }
         self.flush_tracks(&mut pending)?;
+        for (i, (shown, root)) in online.iter().enumerate() {
+            let ok = !lost.contains(&i);
+            self.health.record(shown, Some(root), ok);
+            if !ok {
+                offline.push(shown.clone());
+            }
+        }
+        let complete: Vec<&PathBuf> = online
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !lost.contains(i))
+            .map(|(_, (_, r))| r)
+            .collect();
         // Remove missing tracks only for roots that were actually online and fully
-        // traversed. An unplugged disk or broken root symlink must never empty a library.
+        // traversed. An unplugged disk, a dead NFS server or a broken root symlink
+        // must never empty a library.
         let remove: Vec<String> = existing
             .iter()
             .filter(|(path, _)| {
-                online.iter().any(|r| Path::new(path).starts_with(r)) && !seen.contains(*path)
+                let p = Path::new(path.as_str());
+                complete.iter().any(|r| p.starts_with(r))
+                    && !seen.contains(*path)
+                    && !kept_files.contains(*path)
+                    && !kept_dirs.iter().any(|d| p.starts_with(d))
             })
             .map(|(_, (rid, _))| rid.clone())
             .collect();
@@ -718,7 +943,7 @@ impl DB {
             removed: remove.len() as u64,
             total: self.count()?,
             offline,
-            roots: online
+            roots: complete
                 .iter()
                 .map(|r| r.to_string_lossy().to_string())
                 .collect(),

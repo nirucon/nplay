@@ -196,6 +196,23 @@ Spotify set up in NPLAY (Web API) and local playback authorized
 
 `library_scan_batch` defaults to `250`. Scans write metadata in short WAL transactions so playback state, history and playlists remain responsive even with very large libraries. Missing/offline roots are retained in the index rather than interpreted as deleted media.
 
+## Music from a NIRUX media server (2.5.0)
+
+NIRUX can mount a home server's music read-only (NFSv4 automount) and describes it in `~/.config/nirux/media.toml`:
+
+```toml
+[media]
+server = "nifelheim"        # empty or missing: off
+mount = "/mnt/nifelheim"    # optional
+music = ["music", "mp3"]    # optional, folders below the mount; default ["music"]
+```
+
+With `nirux_media = auto` (the default) NPLAY adds `<mount>/<entry>` for every `music` entry to the library roots, after `music_dirs`. A folder that `music_dirs` already lists (or a folder below a listed root) is not added twice. Without `mount` the mount point is `/mnt/` plus the server's first DNS label (`nifelheim.example.net` gives `/mnt/nifelheim`), or `/mnt/media` when the server is an IP address. `nirux_media = off` ignores the file.
+
+A root is **offline** when it does not resolve, cannot be listed, or is empty while the index holds tracks below it (an unmounted mount point, a failed automount). A network error (EIO, ETIMEDOUT, ESTALE, ENODEV, EHOSTUNREACH and similar) anywhere below a root makes the whole root offline for that scan. Offline roots keep all their tracks; the scan report names them (for example "music on nifelheim offline (tracks kept)") and the next scan picks them up again. A folder that cannot be listed for another reason (permissions) keeps its tracks too: only files that a complete listing no longer shows are removed.
+
+Tracks on an offline root stay in every view. Views do not touch their files (no cover lookups), and playing one says "music on nifelheim is offline" at once instead of waiting on the mount. NPLAY checks a root at most every 30 seconds and waits under a second for an answer; a server that does not answer counts as offline until it does. On a network root, cover lookups of one view stop after half a second, and a file known to have no embedded picture is not read again until it changes.
+
 ## Desktop track notifications (1.1.3)
 
 Linux desktop notifications are enabled by default. `track_notifications = false` disables them and `notification_artwork = false` keeps text notifications while suppressing cover art. NPLAY uses the freedesktop notification stack through `notify-send`; playback remains fully functional if no notification daemon is available. Configure or test this under Settings → Playback.

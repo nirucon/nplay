@@ -192,6 +192,11 @@ impl Ui for ServiceUI {
         info!("service status: {}", redact_text(msg));
     }
 
+    fn playback_failed(&self, msg: &str) {
+        // Clients learn why nothing plays ("music on nifelheim is offline").
+        self.error("Playback failed", msg);
+    }
+
     fn error(&self, title: &str, msg: &str) {
         let title = redact_text(title);
         let message = redact_text(msg);

@@ -136,7 +136,18 @@ pub fn open(a: &App, s: &str, ui: &UiRef) {
         "settings:library" => ui.show_menu(
             "SETTINGS · LIBRARY",
             vec![
-                Row::entry("MUSIC FOLDERS", "local:folders", a.roots().join(" · ")),
+                Row::entry(
+                    "MUSIC FOLDERS",
+                    "local:folders",
+                    a.roots()
+                        .iter()
+                        .map(|r| match a.db.root_known_online(r) {
+                            Some(false) => format!("{} (offline)", crate::media::label_for(r)),
+                            _ => r.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                ),
                 Row::entry(
                     "RESCAN LIBRARY",
                     "local:scan",

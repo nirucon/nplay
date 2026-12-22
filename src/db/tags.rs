@@ -239,12 +239,21 @@ pub fn embedded_cover(f: &Path, data_dir: &Path) -> String {
             return out.to_string_lossy().to_string();
         }
     }
-    let Some((data, png)) = embedded_picture(f) else {
-        return String::new();
-    };
-    if data.is_empty() {
+    // This generation is known to have no picture: do not parse it again
+    // (a view of a large library on a network share would read every file).
+    let none = cache.join(format!("{base}-{stamp}.none"));
+    if stamp != 0 && none.exists() {
         return String::new();
     }
+    let picture = embedded_picture(f).filter(|(d, _)| !d.is_empty());
+    let Some((data, png)) = picture else {
+        // Only a file that could be read and has no picture gets the marker.
+        if stamp != 0 && std::fs::File::open(f).is_ok() && std::fs::create_dir_all(&cache).is_ok() {
+            let _ = std::fs::write(&none, b"");
+            prune_generations(&cache, &base, &none);
+        }
+        return String::new();
+    };
     if std::fs::create_dir_all(&cache).is_err() {
         return String::new();
     }
@@ -261,17 +270,24 @@ pub fn embedded_cover(f: &Path, data_dir: &Path) -> String {
             return String::new();
         }
     }
-    // One extracted generation per source file.
-    if let Ok(rd) = std::fs::read_dir(&cache) {
+    prune_generations(&cache, &base, &out);
+    out.to_string_lossy().to_string()
+}
+
+/// One extracted generation (or "no picture" marker) per source file.
+fn prune_generations(cache: &Path, base: &str, keep: &Path) {
+    let Some(keep) = keep.file_name() else {
+        return;
+    };
+    if let Ok(rd) = std::fs::read_dir(cache) {
         let prefix = format!("{base}-");
         for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().to_string();
-            if n.starts_with(&prefix) && n != name {
+            let n = e.file_name();
+            if n.to_string_lossy().starts_with(&prefix) && n != keep {
                 let _ = std::fs::remove_file(e.path());
             }
         }
     }
-    out.to_string_lossy().to_string()
 }
 
 #[cfg(test)]

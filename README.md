@@ -23,7 +23,9 @@ through NPLAY's local control service (`nplay --serve`).
 
 - **Local music:** indexed library of one or more folders, artists, albums,
   folders, tags and artwork (folder covers and embedded art, never modifying
-  your files).
+  your files). On NIRUX the music folders of the home media server are
+  added by themselves (`~/.config/nirux/media.toml`); when the server is down
+  its tracks stay listed and NPLAY says it is offline.
 - **Navidrome / Subsonic:** browse and stream music, albums and playlists.
 - **Spotify (Premium, optional):** browsing through the official Web API and
   playback through a local receiver (NIRUSPOT, a lean engine on the

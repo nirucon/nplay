@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Tmp(PathBuf);
@@ -784,4 +785,169 @@ fn print_metadata_for_dir() {
     for p in v {
         println!("TAGS {:?} {:?}", p.file_name().unwrap(), tags::metadata(&p));
     }
+}
+
+/// A library root with two album folders, scanned once.
+fn two_albums(t: &Tmp) -> (DB, PathBuf, Vec<String>) {
+    let music = t.0.join("Music");
+    for (d, f) in [("A", "a.mp3"), ("B", "b.mp3")] {
+        std::fs::create_dir_all(music.join(d)).unwrap();
+        std::fs::write(music.join(d).join(f), b"x").unwrap();
+    }
+    let db = open(t);
+    let roots = vec![music.to_string_lossy().to_string()];
+    let r = db.scan(&roots, None, &[], 250, false).unwrap();
+    assert_eq!((r.new, r.total), (2, 2));
+    (db, music, roots)
+}
+
+fn fail_list(p: &Path, errno: i32) {
+    let p = std::fs::canonicalize(p).unwrap();
+    FAIL_LIST.with(|f| f.borrow_mut().push((p, errno)));
+}
+
+fn clear_fail_list() {
+    FAIL_LIST.with(|f| f.borrow_mut().clear());
+}
+
+#[test]
+fn unreadable_subdirectory_keeps_its_tracks() {
+    let t = Tmp::new();
+    let (db, music, roots) = two_albums(&t);
+    // A permission-like failure: only that folder's tracks are protected.
+    fail_list(&music.join("B"), libc::EACCES);
+    std::fs::remove_file(music.join("A").join("a.mp3")).unwrap();
+    let r = db.scan(&roots, None, &[], 250, false).unwrap();
+    clear_fail_list();
+    assert_eq!((r.removed, r.total), (1, 1));
+    assert!(r.offline.is_empty());
+    assert_eq!(db.search("", 10).unwrap()[0].title, "b");
+}
+
+#[test]
+fn chmod_000_subdirectory_keeps_its_tracks() {
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root reads anything
+    }
+    let t = Tmp::new();
+    let (db, music, roots) = two_albums(&t);
+    let b = music.join("B");
+    std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let r = db.scan(&roots, None, &[], 250, false);
+    std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let r = r.unwrap();
+    assert_eq!((r.removed, r.total), (0, 2));
+}
+
+#[test]
+fn network_error_below_a_root_makes_the_root_offline() {
+    for errno in [libc::EIO, libc::ETIMEDOUT, libc::ESTALE, libc::EHOSTUNREACH] {
+        let t = Tmp::new();
+        let (db, music, roots) = two_albums(&t);
+        fail_list(&music.join("B"), errno);
+        std::fs::remove_file(music.join("A").join("a.mp3")).unwrap();
+        let r = db.scan(&roots, None, &[], 250, false).unwrap();
+        clear_fail_list();
+        // Nothing is removed while the share is unreliable, not even A's file.
+        assert_eq!((r.removed, r.total), (0, 2), "errno {errno}");
+        assert_eq!(r.offline, roots);
+        assert!(r.roots.is_empty());
+        assert_eq!(db.last_scan()["offline"], json!(roots));
+        // The next good scan resumes normally.
+        let r = db.scan(&roots, None, &[], 250, false).unwrap();
+        assert_eq!((r.removed, r.total), (1, 1));
+        assert!(r.offline.is_empty());
+    }
+}
+
+#[test]
+fn unlistable_or_emptied_root_is_offline() {
+    let t = Tmp::new();
+    let (db, music, roots) = two_albums(&t);
+    fail_list(&music, libc::ENODEV);
+    let r = db.scan(&roots, None, &[], 250, false).unwrap();
+    clear_fail_list();
+    assert_eq!(
+        (r.removed, r.total, r.offline.clone()),
+        (0, 2, roots.clone())
+    );
+    // An empty root (an unmounted mount point, a failed automount) while the
+    // index holds tracks below it: offline, tracks kept.
+    std::fs::remove_dir_all(&music).unwrap();
+    std::fs::create_dir_all(&music).unwrap();
+    let r = db.scan(&roots, None, &[], 250, false).unwrap();
+    assert_eq!(
+        (r.removed, r.total, r.offline.clone()),
+        (0, 2, roots.clone())
+    );
+    // Tracks below an offline root stay listed, without touching its files.
+    let xs = db.search("", 10).unwrap();
+    assert_eq!(xs.len(), 2);
+    assert!(xs.iter().all(|x| x.cover.is_empty()));
+    let label = db.root_offline(&xs[0].path);
+    assert_eq!(label.as_deref(), Some(roots[0].as_str()));
+    assert_eq!(db.root_known_online(&roots[0]), Some(false));
+    // An empty root with nothing indexed below it is simply empty.
+    let other = t.0.join("Empty");
+    std::fs::create_dir_all(&other).unwrap();
+    let r = db
+        .scan(
+            &[other.to_string_lossy().to_string()],
+            None,
+            &[],
+            250,
+            false,
+        )
+        .unwrap();
+    assert!(r.offline.is_empty());
+}
+
+#[test]
+fn root_health_probe_and_unknown_paths() {
+    let t = Tmp::new();
+    let (db, music, roots) = two_albums(&t);
+    let a = std::fs::canonicalize(music.join("A").join("a.mp3")).unwrap();
+    assert_eq!(db.root_offline(&a.to_string_lossy()), None);
+    assert_eq!(db.root_known_online(&roots[0]), Some(true));
+    // Paths outside every registered root are never blocked.
+    assert_eq!(db.root_offline("/nowhere/x.mp3"), None);
+    // A registered root that was never scanned is probed (bounded).
+    let gone = t.0.join("Gone").to_string_lossy().to_string();
+    db.set_roots(std::slice::from_ref(&gone));
+    let started = std::time::Instant::now();
+    assert_eq!(
+        db.root_offline(&format!("{gone}/x.mp3")).as_deref(),
+        Some(gone.as_str())
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn file_without_embedded_picture_is_parsed_once() {
+    let t = Tmp::new();
+    let album = t.0.join("Music").join("A");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(album.join("t.flac"), flac_bytes(&["TITLE=T"], None)).unwrap();
+    let db = open(&t);
+    db.scan(
+        &[t.0.join("Music").to_string_lossy().to_string()],
+        None,
+        &[],
+        250,
+        false,
+    )
+    .unwrap();
+    assert_eq!(db.search("", 10).unwrap()[0].cover, "");
+    let cache = t.0.join("data").join("artwork").join("embedded");
+    let names: Vec<String> = std::fs::read_dir(&cache)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(names.len(), 1);
+    assert!(names[0].ends_with(".none"), "{names:?}");
+    assert_eq!(db.search("", 10).unwrap()[0].cover, "");
+    // A folder cover still wins.
+    std::fs::write(album.join("cover.jpg"), b"jpg").unwrap();
+    assert!(db.search("", 10).unwrap()[0].cover.ends_with("cover.jpg"));
 }

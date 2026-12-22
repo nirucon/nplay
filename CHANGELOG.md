@@ -1,3 +1,32 @@
+# NPLAY 2.5.0: music from the NIRUX media server
+
+- **Media server roots.** When NIRUX describes a home media server in
+  `~/.config/nirux/media.toml` (`server`, optional `mount` and `music`),
+  NPLAY adds its music folders (default `/mnt/<server>/music`) to the library
+  roots by itself. A folder `music_dirs` already covers is not added twice.
+  New `nirux_media` setting in `config.ini`: `auto` (default) or `off`.
+- **Offline roots keep their tracks.** A root that cannot be listed, or is
+  empty while the index holds tracks below it (an unmounted mount point, a
+  failed automount), counts as offline. A network error (EIO, ETIMEDOUT,
+  ESTALE, ENODEV, EHOSTUNREACH and similar) during a scan makes the whole
+  root offline instead of removing what was not seen. Before, a folder that
+  failed to list below an online root lost all its tracks.
+- **A folder that cannot be listed keeps its tracks** (for example after a
+  permission change); a file that cannot be read keeps its entry.
+- **Scan messages name offline roots** ("music on nifelheim offline (tracks
+  kept)"), and Settings, Library marks them. The next scan resumes normally.
+- **No hangs on a server that is down.** Tracks on an offline root stay
+  listed; views skip their cover lookups and playing one says "music on
+  nifelheim is offline" at once. NPLAY checks a root at most every 30 s and
+  waits under a second; a root that does not answer counts as offline until
+  it does. On a network root the cover lookups of one view stop after half a
+  second, a folder cover is looked up once per folder and view, and a file
+  known to have no embedded picture is not read again until it changes.
+- **Clients hear why a track does not start.** The service now sends a
+  `service.error` ("Playback failed", for example "music on nifelheim is
+  offline") when a local, radio or stream track fails to start, so NIRUAMP
+  shows it; before, only the log had it.
+
 # NPLAY 2.4.0: Nirufont icons in the terminal
 
 - **Nirufont status marks.** With Nirufont installed (NIRUX installs it) the

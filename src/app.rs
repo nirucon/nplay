@@ -265,6 +265,11 @@ pub trait Ui: Send + Sync {
     }
     fn status(&self, _msg: &str) {}
     fn error(&self, _title: &str, _msg: &str) {}
+    /// A track could not start (mpv sources): a status line by default; the
+    /// service also tells its clients (`service.error`).
+    fn playback_failed(&self, msg: &str) {
+        self.status(&format!("Playback failed · {msg}"));
+    }
     fn invalidate(&self) {}
     fn now_playing(&self) {}
     fn show_menu(&self, _title: &str, _rows: Vec<Row>, _push: bool) {}
@@ -691,6 +696,7 @@ impl App {
     pub fn with_options(opts: AppOptions) -> Result<Arc<App>> {
         let cfg = Config::load();
         let db = DB::new()?;
+        db.set_roots(&DB::roots(&cfg));
         let statistics = StatisticsStore::new()?;
         let tracker =
             ListeningTracker::new(statistics.clone(), cfg.getbool("statistics_enabled", true));
@@ -1056,8 +1062,13 @@ impl App {
     /// The `--scan` / `:scan` summary line.
     pub fn scan_message(r: &crate::db::ScanReport) -> String {
         format!(
-            "Scan · {} checked · {} new · {} updated · {} removed · {} indexed",
-            r.checked, r.new, r.updated, r.removed, r.total
+            "Scan · {} checked · {} new · {} updated · {} removed · {} indexed{}",
+            r.checked,
+            r.new,
+            r.updated,
+            r.removed,
+            r.total,
+            crate::navigation::offline_note(&r.offline)
         )
     }
 
@@ -1071,11 +1082,12 @@ impl App {
         std::thread::spawn(move || {
             if let Ok(r) = app.scan(None, false) {
                 if let Some(ui) = ui {
-                    if r.new > 0 || r.updated > 0 || r.removed > 0 {
+                    if r.new > 0 || r.updated > 0 || r.removed > 0 || !r.offline.is_empty() {
                         let u = ui.clone();
+                        let note = crate::navigation::offline_note(&r.offline);
                         ui.post(Box::new(move || {
                             u.status(&format!(
-                                "Library refreshed · {} new · {} updated · {} removed",
+                                "Library refreshed · {} new · {} updated · {} removed{note}",
                                 r.new, r.updated, r.removed
                             ))
                         }));

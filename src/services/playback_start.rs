@@ -59,6 +59,17 @@ pub fn prepare(app: &App, mut t: Track) -> Result<(Track, String, Instant)> {
     } else {
         t.path.clone()
     };
+    // A library file on a root that is offline (a NIRUX media server that is
+    // down, an unplugged disk): say so at once instead of letting mpv wait on
+    // a mount that does not answer. Bounded (about a second at most).
+    if t.source == "local" && !t.path.is_empty() {
+        if let Some(label) = app.db.root_offline(&t.path) {
+            return Err(Error::new(
+                ErrorKind::MediaUnavailable,
+                format!("{label} is offline"),
+            ));
+        }
+    }
     if url.is_empty() {
         return Err(Error::new(
             ErrorKind::MediaUnavailable,
@@ -140,7 +151,7 @@ impl MpvStartCoordinator {
                     error!("mpv start failed request={request} source={src} track={id} · {msg}");
                     if request == app.state().playback_request {
                         let u = ui.clone();
-                        ui.post(Box::new(move || u.status(&format!("Playback failed · {msg}"))));
+                        ui.post(Box::new(move || u.playback_failed(&msg)));
                     }
                 }
             }

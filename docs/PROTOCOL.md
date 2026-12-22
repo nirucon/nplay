@@ -221,6 +221,10 @@ others; old clients ignore unknown methods):
   the message is "Local Spotify playback is not authorized yet · choose
   Spotify → Local playback → AUTHORIZE" and the params also carry
   `"code":"spotify_local_unauthorized","remedy":"spotify.local_authorize"`.
+  Since NPLAY 2.5.0 a local, radio or stream track that cannot start sends
+  `{"title":"Playback failed","message":"…"}` too, for example "music on
+  nifelheim is offline" for a track on a NIRUX media server that is down
+  (no new notification kind, so the protocol minor stays 1.2).
 
 Local receiver state (1.2): capabilities `spotify_local_authorize` (the
 command exists), `spotify_local` (a local engine, niruspot or librespot, installed) and

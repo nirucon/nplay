@@ -223,6 +223,7 @@ fn defaults() -> Vec<(&'static str, String)> {
         ("spotify_local_volume", "70"),
         ("music_excludes", "Reaper-projects"),
         ("library_scan_batch", "250"),
+        ("nirux_media", "auto"),
         ("track_notifications", "true"),
         ("notification_artwork", "true"),
         ("mpris_enabled", "true"),

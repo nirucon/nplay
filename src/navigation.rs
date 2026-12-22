@@ -37,6 +37,16 @@ fn meta_or_id(t: &Track, k: &str) -> String {
     }
 }
 
+/// `" · music on nifelheim offline (tracks kept)"` for the offline roots of a
+/// scan ("" when none).
+pub(crate) fn offline_note(roots: &[String]) -> String {
+    if roots.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = roots.iter().map(|r| crate::media::label_for(r)).collect();
+    format!(" · {} offline (tracks kept)", names.join(", "))
+}
+
 fn show(ui: &UiRef, title: &str, xs: Vec<Track>, empty: &str) {
     ui.show_list(title, track_rows(xs), empty, None, true);
 }
@@ -302,7 +312,12 @@ impl App {
                 .and_then(Value::as_array)
                 .filter(|a| !a.is_empty())
             {
-                msg += &format!(" · {} root offline (retained)", off.len());
+                let names: Vec<String> = off
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect();
+                msg += &offline_note(&names);
             }
             let u2 = u.clone();
             u.post(Box::new(move || u2.status(&msg)));
@@ -323,9 +338,7 @@ impl App {
                     th(r.removed),
                     crate::app::thousands(r.total)
                 );
-                if !r.offline.is_empty() {
-                    msg += &format!(" · {} offline root retained", r.offline.len());
-                }
+                msg += &offline_note(&r.offline);
                 u.replace_list(
                     "LOCAL MUSIC",
                     track_rows(app2.db.search("", 500).unwrap_or_default()),

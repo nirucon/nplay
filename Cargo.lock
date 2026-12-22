@@ -1005,7 +1005,7 @@ source = "git+https://github.com/nirucon/nirufont?tag=v0.1.0#5a1d22797073af51c67
 
 [[package]]
 name = "nplay"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "base64",
  "crossterm",

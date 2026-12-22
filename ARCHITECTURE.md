@@ -13,7 +13,8 @@ names in parentheses are the 1.x modules.
 - `src/player.rs` (`player.py`): mpv IPC and end-of-track handling. mpv starts idle; media is sent with `loadfile` over the private IPC socket, never in argv. mpv's log is piped through redaction. mpv's audio stream is named `NPLAY` (`--audio-client-name`) and, like the local Spotify engine's stream, carries the property `nplay.stream = true` (`PIPEWIRE_PROPS` and `PULSE_PROP_nplay.stream` in the player's environment), so NIRUAMP's equalizer and mixers can tell NPLAY's music from other players.
 - `src/redact.rs`, `src/log.rs`: the one credential redaction helper used by every log path; the private rotating log.
 - `src/privacy.rs`: `--doctor` privacy checks.
-- `src/db.rs`, `src/db/*` (`db.py`): SQLite local library (same schema and file), scanner with lofty tags and embedded art, playlists, favorites, history, ratings, discoveries, bookmarks and radio stations.
+- `src/db.rs`, `src/db/*` (`db.py`): SQLite local library (same schema and file), scanner with lofty tags and embedded art, playlists, favorites, history, ratings, discoveries, bookmarks and radio stations. `src/db/health.rs` keeps which library roots are reachable (bounded probes), so views and playback never hang on a media server that is down.
+- `src/media.rs`: NIRUX media server roots from `~/.config/nirux/media.toml` (music folders on an NFS automount), added to `music_dirs`.
 - `src/statistics/`: the statistics store, tracker and opt-in HTTPS sync.
 - `src/providers.rs`, `src/providers/*` (`providers.py`, `services/radio.py`): Navidrome, Sveriges Radio, YouTube (yt-dlp) and NPLAY Radio.
 - `src/spotify.rs`, `src/spotify/*` (`spotify.py`): Web API, OAuth PKCE, Connect devices, the librespot receiver lifecycle.
